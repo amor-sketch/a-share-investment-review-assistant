@@ -1,0 +1,136 @@
+name: investment-review-assistant
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-investment}
+      POSTGRES_USER: ${POSTGRES_USER:-investment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-investment}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-investment}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  redis:
+    image: redis:8-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - "127.0.0.1:6379:6379"
+
+  minio:
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-investment}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-investment-local-password}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      APP_ENVIRONMENT: ${APP_ENVIRONMENT:-development}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-development-only-change-me-at-least-32-characters}
+      APP_DATA_ENCRYPTION_KEY: ${APP_DATA_ENCRYPTION_KEY:-}
+      APP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-investment}:${POSTGRES_PASSWORD:-investment}@postgres:5432/${POSTGRES_DB:-investment}
+      APP_REDIS_URL: redis://redis:6379/0
+      APP_S3_ENDPOINT_URL: http://minio:9000
+      APP_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-investment}
+      APP_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-investment-local-password}
+      APP_S3_BUCKET: ${S3_BUCKET:-investment-imports}
+      APP_S3_SERVER_SIDE_ENCRYPTION: ${S3_SERVER_SIDE_ENCRYPTION:-}
+      APP_SMTP_HOST: ${SMTP_HOST:-}
+      APP_SMTP_PORT: ${SMTP_PORT:-587}
+      APP_SMTP_USERNAME: ${SMTP_USERNAME:-}
+      APP_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      APP_SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@example.com}
+      APP_FRONTEND_URL: http://localhost:5173
+      APP_SECURE_COOKIES: ${APP_SECURE_COOKIES:-false}
+      APP_EXPOSE_VERIFICATION_TOKEN: ${APP_EXPOSE_VERIFICATION_TOKEN:-true}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    ports:
+      - "127.0.0.1:8001:8000"
+
+  worker:
+    build:
+      context: ./backend
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO
+    environment:
+      APP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-investment}:${POSTGRES_PASSWORD:-investment}@postgres:5432/${POSTGRES_DB:-investment}
+      APP_REDIS_URL: redis://redis:6379/0
+      APP_S3_ENDPOINT_URL: http://minio:9000
+      APP_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-investment}
+      APP_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-investment-local-password}
+      APP_S3_BUCKET: ${S3_BUCKET:-investment-imports}
+      APP_S3_SERVER_SIDE_ENCRYPTION: ${S3_SERVER_SIDE_ENCRYPTION:-}
+      APP_SMTP_HOST: ${SMTP_HOST:-}
+      APP_SMTP_PORT: ${SMTP_PORT:-587}
+      APP_SMTP_USERNAME: ${SMTP_USERNAME:-}
+      APP_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      APP_SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-no-reply@example.com}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-development-only-change-me-at-least-32-characters}
+      APP_DATA_ENCRYPTION_KEY: ${APP_DATA_ENCRYPTION_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+
+  scheduler:
+    build:
+      context: ./backend
+    command: celery -A app.workers.celery_app.celery_app beat --loglevel=INFO
+    environment:
+      APP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-investment}:${POSTGRES_PASSWORD:-investment}@postgres:5432/${POSTGRES_DB:-investment}
+      APP_REDIS_URL: redis://redis:6379/0
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-development-only-change-me-at-least-32-characters}
+      APP_DATA_ENCRYPTION_KEY: ${APP_DATA_ENCRYPTION_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:80"
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:

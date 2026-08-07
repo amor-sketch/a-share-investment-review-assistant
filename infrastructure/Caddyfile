@@ -1,0 +1,12 @@
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:80
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		-Server
+	}
+	log {
+		output stdout
+		format json
+	}
+}

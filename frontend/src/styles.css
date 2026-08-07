@@ -1,0 +1,84 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --color-ink-950: #14201e;
+  --color-ink-800: #2e3c39;
+  --color-ink-600: #5b6a66;
+  --color-canvas: #f5f3ee;
+  --color-paper: #fffdf8;
+  --color-line: #dedbd2;
+  --color-jade-700: #145f55;
+  --color-jade-600: #1c776a;
+  --color-jade-100: #dcebe6;
+  --color-amber-100: #f5e9ca;
+  --shadow-soft: 0 14px 42px rgb(20 32 30 / 0.08);
+}
+
+:root {
+  color: var(--color-ink-950);
+  background: var(--color-canvas);
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100dvh;
+  background:
+    radial-gradient(circle at 88% 0%, rgb(220 235 230 / 0.65), transparent 32rem),
+    var(--color-canvas);
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 3px solid rgb(28 119 106 / 0.35);
+  outline-offset: 2px;
+}
+
+.field {
+  width: 100%;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: white;
+  padding: 0.8rem 0.9rem;
+  color: var(--color-ink-950);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.field:focus {
+  border-color: var(--color-jade-600);
+  box-shadow: 0 0 0 3px rgb(28 119 106 / 0.12);
+  outline: none;
+}
+
+.field[aria-invalid="true"] {
+  border-color: #a53b2d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+

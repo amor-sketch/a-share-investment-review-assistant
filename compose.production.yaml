@@ -1,0 +1,51 @@
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    security_opt: ["no-new-privileges:true"]
+  redis:
+    ports: !reset []
+    security_opt: ["no-new-privileges:true"]
+  minio:
+    ports: !reset []
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+    security_opt: ["no-new-privileges:true"]
+  api:
+    ports: !reset []
+    environment: &production-environment
+      APP_ENVIRONMENT: production
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?set APP_SECRET_KEY}
+      APP_DATA_ENCRYPTION_KEY: ${APP_DATA_ENCRYPTION_KEY:?set APP_DATA_ENCRYPTION_KEY}
+      APP_FRONTEND_URL: https://${APP_DOMAIN:?set APP_DOMAIN}
+      APP_SECURE_COOKIES: "true"
+      APP_EXPOSE_VERIFICATION_TOKEN: "false"
+    security_opt: ["no-new-privileges:true"]
+  worker:
+    environment: *production-environment
+    security_opt: ["no-new-privileges:true"]
+  scheduler:
+    environment: *production-environment
+    security_opt: ["no-new-privileges:true"]
+  web:
+    ports: !reset []
+    security_opt: ["no-new-privileges:true"]
+  proxy:
+    image: caddy:2.10-alpine
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
+    volumes:
+      - ./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports: ["80:80", "443:443", "443:443/udp"]
+    depends_on:
+      web:
+        condition: service_started
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,4 @@
+canonical_code,name,security_type,board,status,listed_on,delisted_on,pinyin,lot_size,price_tick,is_st
+600519.SH,贵州茅台,STOCK,MAIN,LISTED,20010827,,guizhoumaotai gzmt,100,0.01,false
+300750.SZ,宁德时代,STOCK,CHINEXT,LISTED,20180611,,ningdeshidai ndsd,100,0.01,false
+510300.SH,沪深300ETF,ETF,MAIN,LISTED,20120528,,hushen300etf hs300etf,100,0.001,false
