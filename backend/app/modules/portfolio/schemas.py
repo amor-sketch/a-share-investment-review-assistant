@@ -17,8 +17,60 @@ class FeeMode(StrEnum):
 class AccountCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     opening_cash: Decimal = Field(default=Decimal("0"), ge=0)
+    opening_as_of: datetime | None = None
+    opening_positions: list["OpeningPositionInput"] = Field(default_factory=list, max_length=200)
     commission_rate: Decimal = Field(default=Decimal("0.0003"), ge=0, le=1)
     minimum_commission: Decimal = Field(default=Decimal("5"), ge=0)
+
+    @model_validator(mode="after")
+    def opening_snapshot_complete(self) -> "AccountCreate":
+        if self.opening_positions and self.opening_as_of is None:
+            raise ValueError("录入期初持仓时必须填写快照时间")
+        ids = [item.instrument_id for item in self.opening_positions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("期初持仓中不能重复添加同一只股票")
+        return self
+
+
+class OpeningPositionInput(BaseModel):
+    instrument_id: UUID
+    quantity: Decimal = Field(gt=0)
+    sellable_quantity: Decimal = Field(ge=0)
+    average_cost: Decimal = Field(ge=0)
+
+    @model_validator(mode="after")
+    def sellable_not_above_total(self) -> "OpeningPositionInput":
+        if self.sellable_quantity > self.quantity:
+            raise ValueError("期初可卖股数不能超过持仓股数")
+        if self.quantity != self.quantity.to_integral_value():
+            raise ValueError("期初持仓股数必须为整数")
+        return self
+
+
+class AccountVerificationInput(BaseModel):
+    as_of: datetime
+    reported_cash: Decimal = Field(ge=0)
+    positions: list["VerificationPositionInput"] = Field(default_factory=list, max_length=500)
+
+    @model_validator(mode="after")
+    def unique_positions(self) -> "AccountVerificationInput":
+        ids = [item.instrument_id for item in self.positions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("核对快照中不能重复添加同一只股票")
+        return self
+
+
+class VerificationPositionInput(BaseModel):
+    instrument_id: UUID
+    quantity: Decimal = Field(ge=0)
+    sellable_quantity: Decimal = Field(ge=0)
+    average_cost: Decimal | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def sellable_not_above_total(self) -> "VerificationPositionInput":
+        if self.sellable_quantity > self.quantity:
+            raise ValueError("可卖股数不能超过持仓股数")
+        return self
 
 
 class CashEntryCreate(BaseModel):

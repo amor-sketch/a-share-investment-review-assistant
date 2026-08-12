@@ -16,12 +16,17 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 connection_status = postgresql.ENUM(
-    "ACTIVE", "DISCONNECTED", "ERROR",
+    "ACTIVE",
+    "DISCONNECTED",
+    "ERROR",
     name="broker_connection_status",
     create_type=False,
 )
 sync_status = postgresql.ENUM(
-    "PENDING", "RUNNING", "SUCCEEDED", "FAILED",
+    "PENDING",
+    "RUNNING",
+    "SUCCEEDED",
+    "FAILED",
     name="broker_sync_status",
     create_type=False,
 )
@@ -73,12 +78,8 @@ def upgrade() -> None:
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "user_id", "display_name", name="uq_broker_connection_user_name"
-        ),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_broker_connection_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "display_name", name="uq_broker_connection_user_name"),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_broker_connection_idempotency"),
     )
     op.create_index("ix_broker_connections_user_id", "broker_connections", ["user_id"])
     op.create_index("ix_broker_connections_account_id", "broker_connections", ["account_id"])
@@ -110,14 +111,10 @@ def upgrade() -> None:
         sa.Column("started_at", sa.DateTime(timezone=True)),
         sa.Column("completed_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_broker_sync_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_broker_sync_idempotency"),
     )
     op.create_index("ix_broker_sync_jobs_user_id", "broker_sync_jobs", ["user_id"])
-    op.create_index(
-        "ix_broker_sync_jobs_connection_id", "broker_sync_jobs", ["connection_id"]
-    )
+    op.create_index("ix_broker_sync_jobs_connection_id", "broker_sync_jobs", ["connection_id"])
     op.create_index(
         "ix_broker_sync_jobs_user_created",
         "broker_sync_jobs",

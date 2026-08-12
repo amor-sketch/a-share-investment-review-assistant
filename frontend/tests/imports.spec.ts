@@ -41,10 +41,10 @@ const preview = {
 };
 
 test("CSV upload shows preview before confirmation", async ({ page }) => {
-  await page.route("**/api/v1/**", async (route) => {
+  await page.route("**/api/v2/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/auth/me") {
+    if (path === "/api/v2/auth/me") {
       await route.fulfill({
         json: {
           id: "10000000-0000-0000-0000-000000000001",
@@ -55,21 +55,21 @@ test("CSV upload shows preview before confirmation", async ({ page }) => {
       });
       return;
     }
-    if (path === "/api/v1/notifications/summary") {
+    if (path === "/api/v2/notifications/summary") {
       await route.fulfill({ json: { unread_count: 0 } });
       return;
     }
-    if (path === "/api/v1/accounts") {
+    if (path === "/api/v2/accounts") {
       await route.fulfill({
         json: [{ id: accountId, name: "CSV账户" }],
       });
       return;
     }
-    if (path === "/api/v1/imports" && request.method() === "GET") {
+    if (path === "/api/v2/imports" && request.method() === "GET") {
       await route.fulfill({ json: [] });
       return;
     }
-    if (path === "/api/v1/imports" && request.method() === "POST") {
+    if (path === "/api/v2/imports" && request.method() === "POST") {
       await route.fulfill({ status: 201, json: preview });
       return;
     }

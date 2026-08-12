@@ -4,7 +4,7 @@ from uuid import UUID
 
 from app.db.models import CompanyActionType, InvestmentCycleStatus, TradeSide
 from app.domain.cycles import derive_cycles
-from app.domain.portfolio import CompanyActionEvent, TradeEvent
+from app.domain.portfolio import CompanyActionEvent, OpeningPositionEvent, TradeEvent
 
 INSTRUMENT = UUID("00000000-0000-4000-8000-000000000010")
 
@@ -61,3 +61,26 @@ def test_clear_and_rebuy_creates_two_cycles() -> None:
     assert second.status is InvestmentCycleStatus.OPEN
     assert second.cycle_no == 2
     assert second.invested_cost == Decimal("905")
+
+
+def test_opening_position_is_cycle_source_without_fake_trade() -> None:
+    opening_id = UUID("00000000-0000-4000-8000-000000000099")
+    cycles = derive_cycles(
+        [
+            OpeningPositionEvent(
+                id=opening_id,
+                instrument_id=INSTRUMENT,
+                as_of=datetime(2026, 8, 1, 2, tzinfo=UTC),
+                quantity=Decimal("300"),
+                sellable_quantity=Decimal("200"),
+                average_cost=Decimal("10"),
+                next_sellable_on=date(2026, 8, 3),
+            ),
+            _trade(9, TradeSide.SELL, 3, "300", "3300", "6"),
+        ]
+    )
+    assert len(cycles) == 1
+    assert cycles[0].opening_position_id == opening_id
+    assert cycles[0].opening_trade_id is None
+    assert cycles[0].status is InvestmentCycleStatus.CLOSED
+    assert cycles[0].realized_pnl == Decimal("294")

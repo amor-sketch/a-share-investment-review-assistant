@@ -170,18 +170,7 @@ class ReviewTaskResponse(BaseModel):
     instrument: InstrumentResponse
 
 
-class PendingInvestmentReviewResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    instrument_id: UUID
-    cycle_no: int
-    closed_at: datetime
-    instrument: InstrumentResponse
-
-
 class TodayResponse(BaseModel):
     review_tasks: list[ReviewTaskResponse]
     open_triggers: list[TriggerResponse]
     expiring_plans: list[PlanResponse]
-    pending_investment_reviews: list[PendingInvestmentReviewResponse]

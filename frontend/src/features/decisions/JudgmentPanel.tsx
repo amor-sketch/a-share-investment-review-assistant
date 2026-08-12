@@ -11,7 +11,6 @@ import { useForm, useWatch } from "react-hook-form";
 
 import { ApiError, apiRequest } from "../../services/api";
 import type { Judgment } from "../../types/decisions";
-import { AiDraftPanel } from "./AiDraftPanel";
 
 interface JudgmentForm {
   thesis: string;
@@ -329,7 +328,6 @@ export function JudgmentPanel({ instrumentId }: { instrumentId: string }) {
         )}
       </aside>
     </div>
-    <AiDraftPanel instrumentId={instrumentId} />
     </>
   );
 }

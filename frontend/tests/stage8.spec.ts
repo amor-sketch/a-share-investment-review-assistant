@@ -21,22 +21,22 @@ test("settings exposes read-only broker and data-rights boundaries", async ({ pa
     updated_at: new Date().toISOString(),
   };
   let connections: Record<string, unknown>[] = [];
-  await page.route("**/api/v1/**", async (route) => {
+  await page.route("**/api/v2/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/auth/me") {
+    if (path === "/api/v2/auth/me") {
       await route.fulfill({ json: user });
       return;
     }
-    if (path === "/api/v1/accounts") {
+    if (path === "/api/v2/accounts") {
       await route.fulfill({ json: [account] });
       return;
     }
-    if (path === "/api/v1/broker-connections" && request.method() === "GET") {
+    if (path === "/api/v2/broker-connections" && request.method() === "GET") {
       await route.fulfill({ json: connections });
       return;
     }
-    if (path === "/api/v1/broker-connections" && request.method() === "POST") {
+    if (path === "/api/v2/broker-connections" && request.method() === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
       connections = [{
         id: "80000000-0000-0000-0000-000000000008",
@@ -56,7 +56,7 @@ test("settings exposes read-only broker and data-rights boundaries", async ({ pa
       await route.fulfill({ status: 201, json: connections[0] });
       return;
     }
-    if (path === "/api/v1/notifications/summary") {
+    if (path === "/api/v2/notifications/summary") {
       await route.fulfill({ json: { unread_count: 0 } });
       return;
     }
@@ -74,7 +74,7 @@ test("settings exposes read-only broker and data-rights boundaries", async ({ pa
   await expect(page.getByText("我的券商账单")).toBeVisible();
   await expect(page.getByRole("link", { name: "导出全部个人数据" })).toHaveAttribute(
     "href",
-    "/api/v1/auth/export",
+    "/api/v2/auth/export",
   );
   await expect(page.getByPlaceholder("输入：永久删除我的账户")).toBeVisible();
 });

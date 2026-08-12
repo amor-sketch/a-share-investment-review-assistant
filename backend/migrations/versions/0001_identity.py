@@ -3,6 +3,7 @@
 Revision ID: 0001_identity
 Revises:
 """
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -57,9 +58,7 @@ def upgrade() -> None:
         sa.Column("revoked_at", sa.DateTime(timezone=True)),
     )
     op.create_index("ix_user_sessions_user_id", "user_sessions", ["user_id"])
-    op.create_index(
-        "ix_user_sessions_user_active", "user_sessions", ["user_id", "revoked_at"]
-    )
+    op.create_index("ix_user_sessions_user_active", "user_sessions", ["user_id", "revoked_at"])
     for table_name in ("email_verification_tokens", "password_reset_tokens"):
         op.create_table(
             table_name,
@@ -89,9 +88,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index("ix_audit_logs_actor_user_id", "audit_logs", ["actor_user_id"])
-    op.create_index(
-        "ix_audit_logs_actor_created", "audit_logs", ["actor_user_id", "created_at"]
-    )
+    op.create_index("ix_audit_logs_actor_created", "audit_logs", ["actor_user_id", "created_at"])
 
 
 def downgrade() -> None:

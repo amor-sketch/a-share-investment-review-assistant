@@ -97,11 +97,4 @@ export interface TodayData {
   review_tasks: ReviewTask[];
   open_triggers: PlanTrigger[];
   expiring_plans: ActionPlan[];
-  pending_investment_reviews: {
-    id: string;
-    instrument_id: string;
-    cycle_no: number;
-    closed_at: string;
-    instrument: Instrument;
-  }[];
 }

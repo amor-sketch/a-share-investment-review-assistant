@@ -1,7 +1,8 @@
 from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
 from app.db.models import (
     Board,
@@ -81,3 +82,44 @@ class WatchlistItemResponse(BaseModel):
 
 class InstrumentDetailResponse(InstrumentResponse):
     watchlist: WatchlistItemResponse | None = None
+
+
+class RealtimeQuoteResponse(BaseModel):
+    instrument_id: UUID
+    canonical_code: str
+    latest_price: Decimal | None
+    previous_close: Decimal | None
+    open_price: Decimal | None
+    high_price: Decimal | None
+    low_price: Decimal | None
+    change_ratio: Decimal | None
+    quote_at: datetime | None
+    received_at: datetime | None
+    market_date: date | None
+    source: str
+    status: str
+    fallback: bool
+
+    @field_serializer(
+        "latest_price",
+        "previous_close",
+        "open_price",
+        "high_price",
+        "low_price",
+        "change_ratio",
+    )
+    def decimal_as_string(self, value: Decimal | None) -> str | None:
+        return format(value, "f") if value is not None else None
+
+
+class MarketDataStatusResponse(BaseModel):
+    provider: str
+    enabled: bool
+    health: str
+    mode: str
+    refresh_seconds: int | None
+    monthly_data_cells: int
+    monthly_quota: int
+    usage_ratio: str
+    last_success_at: datetime | None
+    last_error: str | None

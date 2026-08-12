@@ -1,4 +1,4 @@
-const API_PREFIX = "/api/v1";
+const API_PREFIX = "/api/v2";
 
 function readCookie(name: string): string | undefined {
   const prefix = `${name}=`;

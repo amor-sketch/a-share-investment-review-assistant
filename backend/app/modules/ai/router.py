@@ -59,9 +59,7 @@ def list_generations(
     query = select(AiGeneration).where(AiGeneration.user_id == context.user.id)
     if instrument_id:
         query = query.where(AiGeneration.instrument_id == instrument_id)
-    return list(
-        db.scalars(query.order_by(AiGeneration.created_at.desc()).limit(50)).all()
-    )
+    return list(db.scalars(query.order_by(AiGeneration.created_at.desc()).limit(50)).all())
 
 
 @router.post(
@@ -106,10 +104,7 @@ def create_generation(
             },
         )
     sources = [
-        {
-            key: str(value)
-            for key, value in source.model_dump(exclude_none=True).items()
-        }
+        {key: str(value) for key, value in source.model_dump(exclude_none=True).items()}
         for source in payload.source_context
     ]
     try:

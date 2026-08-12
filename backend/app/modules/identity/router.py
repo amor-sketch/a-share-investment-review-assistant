@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -29,18 +29,23 @@ from app.db.models import (
     UserStatus,
 )
 from app.db.session import get_db
+from app.modules.identity.demo import seed_fictional_demo
 from app.modules.identity.dependencies import AuthContext, get_auth_context, require_csrf
 from app.modules.identity.schemas import (
+    AuthStatusResponse,
     DeleteAccountRequest,
     LoginRequest,
     MessageResponse,
     RegisterRequest,
     SessionResponse,
+    SetupRequest,
     UserResponse,
     VerifyEmailRequest,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_SETUP_ADVISORY_LOCK = 817_260_001
 
 
 def _audit(
@@ -110,12 +115,96 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
         )
 
 
+def _new_session(
+    *,
+    user: User,
+    request: Request,
+    db: Session,
+    settings: Settings,
+) -> tuple[UserSession, str]:
+    ip = request.client.host if request.client else ""
+    refresh_token = new_opaque_token()
+    session = UserSession(
+        user_id=user.id,
+        refresh_token_hash=hash_token(refresh_token),
+        user_agent=request.headers.get("user-agent"),
+        ip_hash=hashlib.sha256(ip.encode()).hexdigest() if ip else None,
+        expires_at=datetime.now(UTC) + timedelta(days=settings.refresh_token_days),
+    )
+    db.add(session)
+    return session, refresh_token
+
+
+@router.get("/status", response_model=AuthStatusResponse)
+def auth_status(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> AuthStatusResponse:
+    user_count = db.scalar(select(func.count(User.id))) or 0
+    return AuthStatusResponse(
+        needs_setup=user_count == 0,
+        public_registration_enabled=settings.allow_public_registration,
+        deployment_mode=settings.deployment_mode,
+    )
+
+
+@router.post("/setup", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def setup_owner(
+    payload: SetupRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> User:
+    """Create the one-time instance owner and sign that owner in.
+
+    The PostgreSQL advisory lock makes the empty-instance check and first-user
+    creation atomic even if two browser tabs submit the setup form together.
+    """
+    db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": _SETUP_ADVISORY_LOCK})
+    if (db.scalar(select(func.count(User.id))) or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "SETUP_COMPLETE", "message": "本实例已经完成初始化"},
+        )
+    now = datetime.now(UTC)
+    user = User(
+        email=payload.email.lower(),
+        password_hash=hash_password(payload.password),
+        status=UserStatus.ACTIVE,
+        email_verified_at=now,
+        is_admin=True,
+    )
+    db.add(user)
+    db.flush()
+    if payload.load_demo_data:
+        seed_fictional_demo(db, user.id)
+    session, refresh_token = _new_session(
+        user=user,
+        request=request,
+        db=db,
+        settings=settings,
+    )
+    _audit(db, "identity.setup_owner", user.id, "user", user.id)
+    db.commit()
+    _set_auth_cookies(response, user, session, refresh_token, settings)
+    return user
+
+
 @router.post("/register", response_model=MessageResponse, status_code=status.HTTP_201_CREATED)
 def register(
     payload: RegisterRequest,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MessageResponse:
+    if not settings.allow_public_registration:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "REGISTRATION_DISABLED",
+                "message": "本实例未开放公开注册，请联系实例管理员",
+            },
+        )
     email = payload.email.lower()
     existing = db.scalar(select(User).where(User.email == email))
     if existing is not None:
@@ -137,9 +226,7 @@ def register(
     _audit(db, "identity.register", user.id, "user", user.id)
     db.commit()
     exposed = (
-        raw_token
-        if settings.expose_verification_token and not settings.is_production
-        else None
+        raw_token if settings.expose_verification_token and not settings.is_production else None
     )
     return MessageResponse(message="注册成功，请验证邮箱", verification_token=exposed)
 
@@ -197,15 +284,12 @@ def login(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"code": "EMAIL_NOT_VERIFIED", "message": "请先验证邮箱"},
         )
-    refresh_token = new_opaque_token()
-    session = UserSession(
-        user_id=user.id,
-        refresh_token_hash=hash_token(refresh_token),
-        user_agent=request.headers.get("user-agent"),
-        ip_hash=hashlib.sha256(ip.encode()).hexdigest() if ip else None,
-        expires_at=datetime.now(UTC) + timedelta(days=settings.refresh_token_days),
+    session, refresh_token = _new_session(
+        user=user,
+        request=request,
+        db=db,
+        settings=settings,
     )
-    db.add(session)
     _audit(db, "identity.login", user.id, "user_session", session.id)
     db.commit()
     limiter.reset(email, ip)
@@ -352,9 +436,7 @@ def export_my_data(
     datasets["audit_logs"] = [
         dict(row)
         for row in db.execute(
-            select(AuditLog.__table__).where(
-                AuditLog.actor_user_id == context.user.id
-            )
+            select(AuditLog.__table__).where(AuditLog.actor_user_id == context.user.id)
         ).mappings()
     ]
     payload = {
@@ -409,9 +491,7 @@ def delete_my_account(
         )
     set_user_context(db, context.user.id)
     keys = list(
-        db.scalars(
-            select(ImportJob.storage_key).where(ImportJob.user_id == context.user.id)
-        ).all()
+        db.scalars(select(ImportJob.storage_key).where(ImportJob.user_id == context.user.id)).all()
     )
     try:
         for key in keys:
@@ -424,9 +504,7 @@ def delete_my_account(
     _audit(db, "identity.delete", context.user.id, "user", context.user.id)
     db.flush()
     db.execute(
-        update(AuditLog)
-        .where(AuditLog.actor_user_id == context.user.id)
-        .values(actor_user_id=None)
+        update(AuditLog).where(AuditLog.actor_user_id == context.user.id).values(actor_user_id=None)
     )
     db.delete(context.user)
     db.commit()

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.secrets import decrypt_secret
 from app.db.models import (
     Account,
+    BenchmarkDailyBar,
     DailyBar,
     DataSourceConfig,
     DataSourceHealth,
@@ -20,6 +21,7 @@ from app.db.models import (
     TradingCalendarDay,
 )
 from app.modules.market.providers import (
+    BenchmarkBarRecord,
     CalendarRecord,
     DailyBarRecord,
     InstrumentRecord,
@@ -91,9 +93,7 @@ def sync_daily_bars(
         item.canonical_code: item.id
         for item in db.scalars(
             select(Instrument).where(
-                Instrument.canonical_code.in_(
-                    [record.canonical_code for record in records]
-                )
+                Instrument.canonical_code.in_([record.canonical_code for record in records])
             )
         ).all()
     }
@@ -106,9 +106,7 @@ def sync_daily_bars(
             skipped += 1
             continue
         values = {
-            key: value
-            for key, value in record.__dict__.items()
-            if key != "canonical_code"
+            key: value for key, value in record.__dict__.items() if key != "canonical_code"
         } | {
             "instrument_id": instrument_id,
             "source": source,
@@ -127,6 +125,28 @@ def sync_daily_bars(
         )
         written += 1
     return written, skipped
+
+
+def sync_benchmark_bars(
+    db: Session,
+    records: Sequence[BenchmarkBarRecord],
+    source: str,
+) -> int:
+    now = datetime.now(UTC)
+    for record in records:
+        values = record.__dict__ | {"source": source, "source_updated_at": now}
+        statement = insert(BenchmarkDailyBar).values(**values)
+        db.execute(
+            statement.on_conflict_do_update(
+                constraint="uq_benchmark_daily_bar",
+                set_={
+                    key: value
+                    for key, value in values.items()
+                    if key not in {"benchmark_code", "trade_date"}
+                },
+            )
+        )
+    return len(records)
 
 
 def execute_market_sync(db: Session, job_id: UUID) -> MarketSyncJob:
@@ -175,17 +195,25 @@ def execute_market_sync(db: Session, job_id: UUID) -> MarketSyncJob:
         else:
             if job.start_date is None or job.end_date is None:
                 raise ValueError("日线同步必须指定起止日期")
-            records = provider.fetch_daily_bars(
-                start_date=job.start_date,
-                end_date=job.end_date,
-                canonical_code=(
-                    str(job.requested_params["canonical_code"])
-                    if job.requested_params.get("canonical_code")
-                    else None
-                ),
-            )
-            written, skipped = sync_daily_bars(db, records, "TUSHARE")
-            counts = {"daily_bars": written, "unknown_instruments": skipped}
+            benchmark_code = job.requested_params.get("benchmark_code")
+            if benchmark_code:
+                benchmark_records = provider.fetch_benchmark_bars(
+                    str(benchmark_code), job.start_date, job.end_date
+                )
+                written = sync_benchmark_bars(db, benchmark_records, "TUSHARE")
+                counts = {"benchmark_daily_bars": written}
+            else:
+                records = provider.fetch_daily_bars(
+                    start_date=job.start_date,
+                    end_date=job.end_date,
+                    canonical_code=(
+                        str(job.requested_params["canonical_code"])
+                        if job.requested_params.get("canonical_code")
+                        else None
+                    ),
+                )
+                written, skipped = sync_daily_bars(db, records, "TUSHARE")
+                counts = {"daily_bars": written, "unknown_instruments": skipped}
         job.status = MarketSyncStatus.SUCCEEDED
         job.result_counts = counts
         job.completed_at = datetime.now(UTC)
@@ -197,9 +225,7 @@ def execute_market_sync(db: Session, job_id: UUID) -> MarketSyncJob:
     except Exception as exc:
         db.rollback()
         job = db.get(MarketSyncJob, job_id)
-        config = db.scalar(
-            select(DataSourceConfig).where(DataSourceConfig.provider == "TUSHARE")
-        )
+        config = db.scalar(select(DataSourceConfig).where(DataSourceConfig.provider == "TUSHARE"))
         assert job is not None
         job.status = MarketSyncStatus.FAILED
         job.error_message = str(exc)[:2000]

@@ -10,6 +10,7 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
           if (id.includes("@phosphor-icons")) return "icons";
+          if (id.includes("echarts") || id.includes("zrender")) return "charts";
           if (id.includes("@tanstack")) return "query";
           if (id.includes("react-hook-form") || id.includes("@hookform")) {
             return "forms";

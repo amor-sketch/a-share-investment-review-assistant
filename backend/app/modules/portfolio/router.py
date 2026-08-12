@@ -9,15 +9,24 @@ from sqlalchemy.orm import Session, joinedload
 from app.db.models import (
     Account,
     AccountCompanyAction,
+    AccountOpeningPosition,
+    AccountOpeningSnapshot,
     AccountStatus,
+    AccountVerification,
+    AccountVerificationPosition,
+    AccountVerificationStatus,
     CashEntryType,
     CashLedgerEntry,
     CompanyActionType,
     ConfirmationDecision,
+    DailyTask,
+    DailyTaskStatus,
     Instrument,
     PositionLot,
     PositionProjection,
     PreActionConfirmation,
+    ReconciliationIssue,
+    ReconciliationStatus,
     Trade,
     TradeReversal,
     TradeSide,
@@ -38,9 +47,11 @@ from app.modules.identity.dependencies import (
     set_user_context,
 )
 from app.modules.market.rules import load_market_rule_engine, previous_close
+from app.modules.market.schemas import InstrumentResponse
 from app.modules.portfolio.schemas import (
     AccountCreate,
     AccountResponse,
+    AccountVerificationInput,
     CashEntryCreate,
     CashEntryResponse,
     CompanyActionCreate,
@@ -69,9 +80,7 @@ def _error(exc: MarketRuleViolation) -> HTTPException:
 
 
 def _account(db: Session, user_id: UUID, account_id: UUID) -> Account:
-    account = db.scalar(
-        select(Account).where(Account.user_id == user_id, Account.id == account_id)
-    )
+    account = db.scalar(select(Account).where(Account.user_id == user_id, Account.id == account_id))
     if account is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -139,7 +148,7 @@ def _position_response(db: Session, position: PositionProjection) -> PositionRes
         realized_pnl=position.realized_pnl,
         dividend_income=position.dividend_income,
         version=position.version,
-        instrument=position.instrument,
+        instrument=InstrumentResponse.model_validate(position.instrument),
     )
 
 
@@ -150,9 +159,7 @@ def list_accounts(
 ) -> list[AccountResponse]:
     set_user_context(db, context.user.id)
     accounts = db.scalars(
-        select(Account)
-        .where(Account.user_id == context.user.id)
-        .order_by(Account.created_at)
+        select(Account).where(Account.user_id == context.user.id).order_by(Account.created_at)
     ).all()
     return [_account_response(db, account) for account in accounts]
 
@@ -177,9 +184,7 @@ def create_account(
         )
     )
     if existing_entry:
-        return _account_response(
-            db, _account(db, context.user.id, existing_entry.account_id)
-        )
+        return _account_response(db, _account(db, context.user.id, existing_entry.account_id))
     account = Account(
         user_id=context.user.id,
         name=payload.name.strip(),
@@ -190,17 +195,57 @@ def create_account(
     )
     db.add(account)
     db.flush()
+    opening_at = payload.opening_as_of or datetime.now(UTC)
     db.add(
         CashLedgerEntry(
             user_id=context.user.id,
             account_id=account.id,
             entry_type=CashEntryType.DEPOSIT,
             amount=money(payload.opening_cash),
-            occurred_at=datetime.now(UTC),
+            occurred_at=opening_at,
             description="开户资金",
             idempotency_key=f"{idempotency_key}:opening",
         )
     )
+    if payload.opening_as_of is not None or payload.opening_positions:
+        instrument_ids = [item.instrument_id for item in payload.opening_positions]
+        instruments = {
+            item.id: item
+            for item in db.scalars(select(Instrument).where(Instrument.id.in_(instrument_ids)))
+        }
+        missing = [str(item) for item in instrument_ids if item not in instruments]
+        if missing:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "INSTRUMENT_NOT_FOUND",
+                    "message": "期初持仓包含不存在的股票",
+                    "instrument_ids": missing,
+                },
+            )
+        snapshot = AccountOpeningSnapshot(
+            user_id=context.user.id,
+            account_id=account.id,
+            as_of=opening_at,
+            cash_balance=money(payload.opening_cash),
+            idempotency_key=f"{idempotency_key}:snapshot",
+        )
+        db.add(snapshot)
+        db.flush()
+        for position in payload.opening_positions:
+            db.add(
+                AccountOpeningPosition(
+                    user_id=context.user.id,
+                    account_id=account.id,
+                    snapshot_id=snapshot.id,
+                    instrument_id=position.instrument_id,
+                    quantity=position.quantity,
+                    sellable_quantity=position.sellable_quantity,
+                    average_cost=position.average_cost,
+                )
+            )
+        db.flush()
+        rebuild_account(db, context.user.id, account.id)
     db.commit()
     return _account_response(db, account)
 
@@ -333,9 +378,7 @@ def create_trade(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail={"code": "INVALID_CONFIRMATION", "message": "行动前确认无效"},
             )
-    quantity_before = current_quantity(
-        db, context.user.id, account_id, payload.instrument_id
-    )
+    quantity_before = current_quantity(db, context.user.id, account_id, payload.instrument_id)
     try:
         trade_date = payload.executed_at.astimezone(SHANGHAI).date()
         engine = load_market_rule_engine(db)
@@ -380,11 +423,7 @@ def create_trade(
         )
     except MarketRuleViolation as exc:
         raise _error(exc) from exc
-    cash_delta = (
-        -gross - fees.total
-        if payload.side is TradeSide.BUY
-        else gross - fees.total
-    )
+    cash_delta = -gross - fees.total if payload.side is TradeSide.BUY else gross - fees.total
     if _cash_balance(db, context.user.id, account_id) + cash_delta < ZERO:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -422,11 +461,244 @@ def create_trade(
     try:
         db.flush()
         rebuild_account(db, context.user.id, account_id)
+        if payload.source.value == "MANUAL":
+            db.add(
+                DailyTask(
+                    user_id=context.user.id,
+                    instrument_id=instrument.id,
+                    title=f"核对 {instrument.name} 手工成交",
+                    detail=(
+                        f"请对照券商确认{payload.side.value} {payload.quantity}股、"
+                        f"成交价{payload.price}及账户现金。账户ID：{account_id}"
+                    ),
+                    task_type="ACCOUNT_VERIFICATION",
+                    is_mandatory=True,
+                    due_at=datetime.now(UTC),
+                    status=DailyTaskStatus.PENDING,
+                    idempotency_key=f"verify-trade:{trade.id}",
+                )
+            )
         db.commit()
     except MarketRuleViolation as exc:
         db.rollback()
         raise _error(exc) from exc
     return trade
+
+
+def _verification_differences(
+    db: Session,
+    user_id: UUID,
+    account_id: UUID,
+    payload: AccountVerificationInput,
+) -> list[dict[str, object]]:
+    reported = {item.instrument_id: item for item in payload.positions}
+    projected = {
+        item.instrument_id: item
+        for item in db.scalars(
+            select(PositionProjection).where(
+                PositionProjection.user_id == user_id,
+                PositionProjection.account_id == account_id,
+                PositionProjection.quantity > 0,
+            )
+        )
+    }
+    instrument_ids = set(reported) | set(projected)
+    instruments = {
+        item.id: item
+        for item in db.scalars(select(Instrument).where(Instrument.id.in_(instrument_ids)))
+    }
+    sellable = {
+        instrument_id: Decimal(quantity)
+        for instrument_id, quantity in db.execute(
+            select(
+                PositionLot.instrument_id,
+                func.coalesce(func.sum(PositionLot.remaining_quantity), 0),
+            )
+            .where(
+                PositionLot.user_id == user_id,
+                PositionLot.account_id == account_id,
+                PositionLot.sellable_on <= payload.as_of.astimezone(SHANGHAI).date(),
+            )
+            .group_by(PositionLot.instrument_id)
+        )
+    }
+    differences: list[dict[str, object]] = []
+    system_cash = _cash_balance(db, user_id, account_id)
+    if payload.reported_cash != system_cash:
+        differences.append(
+            {
+                "kind": "CASH_MISMATCH",
+                "instrument_id": None,
+                "instrument_name": None,
+                "system_value": format(system_cash, "f"),
+                "reported_value": format(payload.reported_cash, "f"),
+                "difference": format(payload.reported_cash - system_cash, "f"),
+            }
+        )
+    for instrument_id in sorted(instrument_ids, key=str):
+        system = projected.get(instrument_id)
+        actual = reported.get(instrument_id)
+        system_quantity = system.quantity if system else ZERO
+        reported_quantity = actual.quantity if actual else ZERO
+        system_sellable = sellable.get(instrument_id, ZERO)
+        reported_sellable = actual.sellable_quantity if actual else ZERO
+        instrument = instruments.get(instrument_id)
+        if system_quantity != reported_quantity:
+            differences.append(
+                {
+                    "kind": "POSITION_QUANTITY_MISMATCH",
+                    "instrument_id": str(instrument_id),
+                    "instrument_name": instrument.name if instrument else None,
+                    "system_value": format(system_quantity, "f"),
+                    "reported_value": format(reported_quantity, "f"),
+                    "difference": format(reported_quantity - system_quantity, "f"),
+                }
+            )
+        if system_sellable != reported_sellable:
+            differences.append(
+                {
+                    "kind": "SELLABLE_QUANTITY_MISMATCH",
+                    "instrument_id": str(instrument_id),
+                    "instrument_name": instrument.name if instrument else None,
+                    "system_value": format(system_sellable, "f"),
+                    "reported_value": format(reported_sellable, "f"),
+                    "difference": format(reported_sellable - system_sellable, "f"),
+                }
+            )
+        if actual and actual.average_cost is not None and system:
+            if abs(actual.average_cost - system.average_cost) > Decimal("0.000001"):
+                differences.append(
+                    {
+                        "kind": "AVERAGE_COST_MISMATCH",
+                        "instrument_id": str(instrument_id),
+                        "instrument_name": instrument.name if instrument else None,
+                        "system_value": format(system.average_cost, "f"),
+                        "reported_value": format(actual.average_cost, "f"),
+                        "difference": format(actual.average_cost - system.average_cost, "f"),
+                    }
+                )
+    return differences
+
+
+@router.post(
+    "/accounts/{account_id}/verifications/preview",
+    dependencies=[Depends(require_csrf)],
+)
+def preview_account_verification(
+    account_id: UUID,
+    payload: AccountVerificationInput,
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    set_user_context(db, context.user.id)
+    _account(db, context.user.id, account_id)
+    differences = _verification_differences(db, context.user.id, account_id, payload)
+    return {
+        "account_id": str(account_id),
+        "as_of": payload.as_of.isoformat(),
+        "status": "VERIFIED" if not differences else "MISMATCH",
+        "difference_count": len(differences),
+        "differences": differences,
+        "will_overwrite_positions": False,
+    }
+
+
+@router.post(
+    "/accounts/{account_id}/verifications",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+def create_account_verification(
+    account_id: UUID,
+    payload: AccountVerificationInput,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=120),
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    set_user_context(db, context.user.id)
+    _account(db, context.user.id, account_id)
+    existing = db.scalar(
+        select(AccountVerification).where(
+            AccountVerification.user_id == context.user.id,
+            AccountVerification.idempotency_key == idempotency_key,
+        )
+    )
+    if existing:
+        return {
+            "id": str(existing.id),
+            "account_id": str(existing.account_id),
+            "as_of": existing.as_of.isoformat(),
+            "status": existing.status.value,
+            "difference_count": existing.difference_count,
+        }
+    differences = _verification_differences(db, context.user.id, account_id, payload)
+    verification = AccountVerification(
+        user_id=context.user.id,
+        account_id=account_id,
+        as_of=payload.as_of,
+        reported_cash=payload.reported_cash,
+        status=(
+            AccountVerificationStatus.VERIFIED
+            if not differences
+            else AccountVerificationStatus.MISMATCH
+        ),
+        difference_count=len(differences),
+        idempotency_key=idempotency_key,
+    )
+    db.add(verification)
+    db.flush()
+    for position in payload.positions:
+        if db.get(Instrument, position.instrument_id) is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "INSTRUMENT_NOT_FOUND", "message": "核对快照包含不存在的股票"},
+            )
+        db.add(
+            AccountVerificationPosition(
+                verification_id=verification.id,
+                user_id=context.user.id,
+                account_id=account_id,
+                instrument_id=position.instrument_id,
+                reported_quantity=position.quantity,
+                reported_sellable_quantity=position.sellable_quantity,
+                reported_average_cost=position.average_cost,
+            )
+        )
+    for index, difference in enumerate(differences):
+        db.add(
+            ReconciliationIssue(
+                user_id=context.user.id,
+                account_id=account_id,
+                connection_id=None,
+                issue_type=str(difference["kind"]),
+                detail={**difference, "verification_id": str(verification.id), "sequence": index},
+                status=ReconciliationStatus.OPEN,
+            )
+        )
+    pending_tasks = list(
+        db.scalars(
+            select(DailyTask).where(
+                DailyTask.user_id == context.user.id,
+                DailyTask.task_type == "ACCOUNT_VERIFICATION",
+                DailyTask.status.in_([DailyTaskStatus.PENDING, DailyTaskStatus.IN_PROGRESS]),
+                DailyTask.detail.contains(str(account_id)),
+            )
+        )
+    )
+    for task in pending_tasks:
+        task.status = DailyTaskStatus.COMPLETED
+        task.completion_note = "已提交账户核对快照"
+        task.completed_at = datetime.now(UTC)
+        task.version += 1
+    db.commit()
+    return {
+        "id": str(verification.id),
+        "account_id": str(account_id),
+        "as_of": verification.as_of.isoformat(),
+        "status": verification.status.value,
+        "difference_count": verification.difference_count,
+        "differences": differences,
+    }
 
 
 @router.get("/accounts/{account_id}/trades", response_model=list[TradeResponse])
@@ -482,9 +754,7 @@ def reverse_trade(
             status_code=404,
             detail={"code": "TRADE_NOT_FOUND", "message": "成交不存在"},
         )
-    existing = db.scalar(
-        select(TradeReversal).where(TradeReversal.trade_id == trade.id)
-    )
+    existing = db.scalar(select(TradeReversal).where(TradeReversal.trade_id == trade.id))
     if not existing:
         reversal = TradeReversal(
             user_id=context.user.id,

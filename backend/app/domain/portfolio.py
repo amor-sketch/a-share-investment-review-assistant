@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.db.models import CompanyActionType, Exchange, TradeSide
 from app.domain.market_rules import (
@@ -60,8 +60,19 @@ class CompanyActionEvent:
     share_quantity: Decimal
 
 
+@dataclass(frozen=True)
+class OpeningPositionEvent:
+    id: UUID
+    instrument_id: UUID
+    as_of: datetime
+    quantity: Decimal
+    sellable_quantity: Decimal
+    average_cost: Decimal
+    next_sellable_on: date
+
+
 def project_positions(
-    events: list[TradeEvent | CompanyActionEvent],
+    events: list[TradeEvent | CompanyActionEvent | OpeningPositionEvent],
     rule_engine: MarketRuleEngine | None = None,
 ) -> dict[UUID, PositionState]:
     positions: dict[UUID, PositionState] = {}
@@ -70,20 +81,55 @@ def project_positions(
         key=lambda event: (
             event.executed_at
             if isinstance(event, TradeEvent)
-            else event.effective_at,
-            0 if isinstance(event, CompanyActionEvent) else 1,
+            else event.effective_at
+            if isinstance(event, CompanyActionEvent)
+            else event.as_of,
+            0 if isinstance(event, OpeningPositionEvent) else 1,
             str(event.id),
         ),
     )
     for event in ordered:
         state = positions.setdefault(event.instrument_id, PositionState())
-        if isinstance(event, CompanyActionEvent):
+        if isinstance(event, OpeningPositionEvent):
+            _apply_opening(state, event)
+        elif isinstance(event, CompanyActionEvent):
             _apply_company_action(state, event)
         elif event.side is TradeSide.BUY:
             _apply_buy(state, event, rule_engine)
         else:
             _apply_sell(state, event)
     return positions
+
+
+def _apply_opening(state: PositionState, event: OpeningPositionEvent) -> None:
+    if state.quantity:
+        raise MarketRuleViolation("OPENING_POSITION_CONFLICT", "期初持仓必须早于其他持仓事实")
+    state.quantity = event.quantity
+    state.total_cost = event.quantity * event.average_cost
+    acquired = event.as_of.date()
+    if event.sellable_quantity:
+        state.lots.append(
+            LotState(
+                source_type="OPENING_SNAPSHOT",
+                source_id=uuid5(NAMESPACE_URL, f"opening:{event.id}:sellable"),
+                acquired_on=acquired,
+                sellable_on=acquired,
+                original_quantity=event.sellable_quantity,
+                remaining_quantity=event.sellable_quantity,
+            )
+        )
+    locked = event.quantity - event.sellable_quantity
+    if locked:
+        state.lots.append(
+            LotState(
+                source_type="OPENING_SNAPSHOT",
+                source_id=uuid5(NAMESPACE_URL, f"opening:{event.id}:locked"),
+                acquired_on=acquired,
+                sellable_on=event.next_sellable_on,
+                original_quantity=locked,
+                remaining_quantity=locked,
+            )
+        )
 
 
 def _apply_buy(
@@ -117,11 +163,7 @@ def _apply_sell(state: PositionState, event: TradeEvent) -> None:
     if event.quantity > state.quantity:
         raise MarketRuleViolation("INSUFFICIENT_POSITION", "卖出数量超过当前持仓")
     sellable = sum(
-        (
-            lot.remaining_quantity
-            for lot in state.lots
-            if lot.sellable_on <= event.trade_date
-        ),
+        (lot.remaining_quantity for lot in state.lots if lot.sellable_on <= event.trade_date),
         ZERO,
     )
     if event.quantity > sellable:
@@ -136,9 +178,7 @@ def _apply_sell(state: PositionState, event: TradeEvent) -> None:
         remaining -= consumed
     state.quantity -= event.quantity
     state.total_cost -= average_before * event.quantity
-    state.realized_pnl += (
-        event.gross_amount - event.total_fees - average_before * event.quantity
-    )
+    state.realized_pnl += event.gross_amount - event.total_fees - average_before * event.quantity
     if not state.quantity:
         state.total_cost = ZERO
 

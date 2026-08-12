@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -5,7 +7,15 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.db.models import AuditLog, Instrument, WatchlistItem
+from app.db.models import (
+    AuditLog,
+    DataSourceConfig,
+    Instrument,
+    LatestQuote,
+    MarketDataUsageMonthly,
+    RealtimeQuoteStatus,
+    WatchlistItem,
+)
 from app.db.session import get_db
 from app.modules.identity.dependencies import (
     AuthContext,
@@ -13,9 +23,20 @@ from app.modules.identity.dependencies import (
     require_csrf,
     set_user_context,
 )
+from app.modules.market.realtime import (
+    DEFAULT_MONTHLY_QUOTA,
+    PROVIDER,
+    _month_start,
+    _user_dossier_ids,
+    effective_quote_status,
+    latest_daily_bars,
+    quota_policy,
+)
 from app.modules.market.schemas import (
     InstrumentDetailResponse,
     InstrumentResponse,
+    MarketDataStatusResponse,
+    RealtimeQuoteResponse,
     WatchlistCreate,
     WatchlistItemResponse,
     WatchlistUpdate,
@@ -24,8 +45,139 @@ from app.modules.market.schemas import (
 router = APIRouter(tags=["stocks"])
 
 
+@router.get("/market-data/quotes", response_model=list[RealtimeQuoteResponse])
+def market_quotes(
+    instrument_ids: str = "",
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> list[RealtimeQuoteResponse]:
+    set_user_context(db, context.user.id)
+    if instrument_ids.strip():
+        try:
+            requested = list(
+                dict.fromkeys(UUID(value.strip()) for value in instrument_ids.split(","))
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_INSTRUMENT_IDS", "message": "股票ID格式无效"},
+            ) from exc
+        if len(requested) > 100:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "TOO_MANY_INSTRUMENTS", "message": "单次最多查询100只股票"},
+            )
+    else:
+        requested = list(_user_dossier_ids(db, context.user.id, False))
+    instruments = {
+        item.id: item
+        for item in db.scalars(select(Instrument).where(Instrument.id.in_(requested)))
+    }
+    quotes = {
+        item.instrument_id: item
+        for item in db.scalars(select(LatestQuote).where(LatestQuote.instrument_id.in_(requested)))
+    }
+    bars = latest_daily_bars(db, requested)
+    now = datetime.now(UTC)
+    responses: list[RealtimeQuoteResponse] = []
+    for instrument_id in requested:
+        instrument = instruments.get(instrument_id)
+        if instrument is None:
+            continue
+        quote = quotes.get(instrument_id)
+        bar = bars.get(instrument_id)
+        status_value = (
+            effective_quote_status(db, quote, now) if quote else RealtimeQuoteStatus.MISSING
+        )
+        use_realtime = quote is not None and status_value in {
+            RealtimeQuoteStatus.LIVE,
+            RealtimeQuoteStatus.CLOSED,
+        }
+        active_quote = quote if use_realtime else None
+        latest_price = (
+            active_quote.latest_price if active_quote else bar.close_price if bar else None
+        )
+        previous_close = bar.close_price if bar else None
+        change_ratio = (
+            (latest_price / previous_close) - Decimal("1")
+            if latest_price is not None and previous_close
+            else None
+        )
+        responses.append(
+            RealtimeQuoteResponse(
+                instrument_id=instrument.id,
+                canonical_code=instrument.canonical_code,
+                latest_price=latest_price,
+                previous_close=previous_close,
+                open_price=(
+                    active_quote.open_price if active_quote else bar.open_price if bar else None
+                ),
+                high_price=(
+                    active_quote.high_price if active_quote else bar.high_price if bar else None
+                ),
+                low_price=(
+                    active_quote.low_price if active_quote else bar.low_price if bar else None
+                ),
+                change_ratio=change_ratio,
+                quote_at=quote.quote_at if quote else None,
+                received_at=quote.received_at if quote else None,
+                market_date=bar.trade_date if bar else None,
+                source=active_quote.source if active_quote else bar.source if bar else "NONE",
+                status=status_value.value if quote else RealtimeQuoteStatus.MISSING.value,
+                fallback=not use_realtime,
+            )
+        )
+    return responses
+
+
+@router.get("/market-data/status", response_model=MarketDataStatusResponse)
+def market_data_status(
+    context: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> MarketDataStatusResponse:
+    del context
+    now = datetime.now(UTC)
+    config = db.scalar(select(DataSourceConfig).where(DataSourceConfig.provider == PROVIDER))
+    if config is None:
+        return MarketDataStatusResponse(
+            provider=PROVIDER,
+            enabled=False,
+            health="DISABLED",
+            mode="DISABLED",
+            refresh_seconds=None,
+            monthly_data_cells=0,
+            monthly_quota=DEFAULT_MONTHLY_QUOTA,
+            usage_ratio="0",
+            last_success_at=None,
+            last_error=None,
+        )
+    usage = db.scalar(
+        select(MarketDataUsageMonthly).where(
+            MarketDataUsageMonthly.provider == PROVIDER,
+            MarketDataUsageMonthly.month == _month_start(now.date()),
+        )
+    )
+    cells = usage.data_cells if usage else 0
+    policy = quota_policy(
+        config,
+        usage or MarketDataUsageMonthly(provider=PROVIDER, month=_month_start(now.date())),
+    )
+    return MarketDataStatusResponse(
+        provider=PROVIDER,
+        enabled=config.enabled,
+        health=config.health.value,
+        mode=str(policy["mode"]),
+        refresh_seconds=policy["refresh_seconds"],
+        monthly_data_cells=cells,
+        monthly_quota=int(str(policy["limit"])),
+        usage_ratio=format(Decimal(str(policy["ratio"])), "f"),
+        last_success_at=config.last_success_at,
+        last_error=config.last_error,
+    )
+
+
 def _version_from_if_match(if_match: str) -> int:
-    raw = if_match.strip().removeprefix('W/').strip('"')
+    raw = if_match.strip().removeprefix("W/").strip('"')
     try:
         return int(raw)
     except ValueError as exc:

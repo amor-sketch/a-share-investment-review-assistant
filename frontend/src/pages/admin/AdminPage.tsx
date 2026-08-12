@@ -15,6 +15,8 @@ import type {
   MarketSyncJob,
 } from "../../types/admin";
 
+type MarketUsage = { provider: string; month: string; data_cells: number; request_count: number; monthly_quota: number; usage_ratio: string; mode: string; last_requested_at: string | null };
+
 export function AdminPage() {
   const sources = useQuery({
     queryKey: ["admin-data-sources"],
@@ -29,6 +31,11 @@ export function AdminPage() {
   const rules = useQuery({
     queryKey: ["admin-market-rules"],
     queryFn: () => apiRequest<MarketRule[]>("/admin/market-rules"),
+  });
+  const usage = useQuery({
+    queryKey: ["admin-market-usage"],
+    queryFn: () => apiRequest<MarketUsage>("/admin/market-data/usage"),
+    refetchInterval: 60_000,
   });
 
   return (
@@ -51,6 +58,7 @@ export function AdminPage() {
             <DataSourceCard key={source.id} source={source} />
           ))}
         </div>
+        {usage.data && <div className="mt-4 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-4"><div className="bg-paper p-4"><span className="text-xs text-ink-600">iFinD 本月用量</span><strong className="mt-1 block font-mono text-base">{usage.data.data_cells.toLocaleString("zh-CN")}</strong></div><div className="bg-paper p-4"><span className="text-xs text-ink-600">月度额度</span><strong className="mt-1 block font-mono text-base">{usage.data.monthly_quota.toLocaleString("zh-CN")}</strong></div><div className="bg-paper p-4"><span className="text-xs text-ink-600">使用比例</span><strong className="mt-1 block font-mono text-base">{(Number(usage.data.usage_ratio) * 100).toFixed(1)}%</strong></div><div className="bg-paper p-4"><span className="text-xs text-ink-600">刷新模式</span><strong className="mt-1 block text-sm">{usage.data.mode === "ALL" ? "全部档案 / 60秒" : usage.data.mode === "SLOW" ? "全部档案 / 5分钟" : usage.data.mode === "CORE" ? "持仓与计划 / 5分钟" : "已停止或未启用"}</strong></div></div>}
       </section>
 
       <section className="mt-8 grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
@@ -176,8 +184,10 @@ function DataSourceCard({ source }: { source: DataSourceConfig }) {
           <div>
             <h3 className="m-0 text-base font-semibold">
               {source.provider === "TUSHARE"
-                ? "Tushare 市场数据"
-                : "OpenAI 兼容 AI 网关"}
+                ? "Tushare 日线与基础数据"
+                : source.provider === "IFIND_QUANTAPI"
+                  ? "同花顺 iFinD 实时行情"
+                  : "OpenAI 兼容 AI 网关"}
             </h3>
             <p className="mb-0 mt-1 text-xs text-ink-600">
               {source.has_secret
@@ -276,7 +286,7 @@ function SyncControls({ enabled }: { enabled: boolean }) {
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
   const sync = useMutation({
-    mutationFn: (kind: MarketSyncJob["kind"]) =>
+    mutationFn: ({ kind, benchmark }: { kind: MarketSyncJob["kind"]; benchmark?: boolean }) =>
       apiRequest<MarketSyncJob>("/admin/market-sync-jobs", {
         method: "POST",
         body: JSON.stringify({
@@ -284,6 +294,7 @@ function SyncControls({ enabled }: { enabled: boolean }) {
           ...(kind === "INSTRUMENTS"
             ? {}
             : { start_date: startDate, end_date: endDate }),
+          ...(benchmark ? { benchmark_code: "000905.SH" } : {}),
         }),
       }),
     onSuccess: async () => {
@@ -321,7 +332,7 @@ function SyncControls({ enabled }: { enabled: boolean }) {
               key={kind}
               type="button"
               disabled={!enabled || sync.isPending}
-              onClick={() => sync.mutate(kind)}
+              onClick={() => sync.mutate({ kind })}
               className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm font-semibold disabled:opacity-45"
             >
               <Play size={15} aria-hidden />
@@ -329,6 +340,15 @@ function SyncControls({ enabled }: { enabled: boolean }) {
             </button>
           ),
         )}
+        <button
+          type="button"
+          disabled={!enabled || sync.isPending}
+          onClick={() => sync.mutate({ kind: "DAILY_BARS", benchmark: true })}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm font-semibold disabled:opacity-45"
+        >
+          <Play size={15} aria-hidden />
+          中证500日线
+        </button>
       </div>
       {sync.isError && (
         <p className="mb-0 mt-3 text-sm text-red-700">

@@ -1,0 +1,25 @@
+name: 功能建议
+description: 提议符合个人投资纪律边界的改进
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用问题
+      description: 描述真实工作流中的问题，不要只描述按钮或技术方案。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 希望达到的结果
+    validations:
+      required: true
+  - type: checkboxes
+    id: boundaries
+    attributes:
+      label: 产品边界
+      options:
+        - label: 该建议不包含荐股、自动交易、收益承诺或绕过数据源授权
+          required: true

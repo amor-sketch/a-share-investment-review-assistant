@@ -22,16 +22,25 @@ account_status = postgresql.ENUM("ACTIVE", "ARCHIVED", name="account_status", cr
 trade_side = postgresql.ENUM("BUY", "SELL", name="trade_side", create_type=False)
 trade_source = postgresql.ENUM("MANUAL", "CSV", "BROKER", name="trade_source", create_type=False)
 cash_entry_type = postgresql.ENUM(
-    "DEPOSIT", "WITHDRAWAL", "TRADE_GROSS", "COMMISSION", "TRANSFER_FEE",
-    "STAMP_DUTY", "OTHER_FEE", "DIVIDEND", "REVERSAL",
-    name="cash_entry_type", create_type=False,
+    "DEPOSIT",
+    "WITHDRAWAL",
+    "TRADE_GROSS",
+    "COMMISSION",
+    "TRANSFER_FEE",
+    "STAMP_DUTY",
+    "OTHER_FEE",
+    "DIVIDEND",
+    "REVERSAL",
+    name="cash_entry_type",
+    create_type=False,
 )
-fee_kind = postgresql.ENUM(
-    "STAMP_DUTY", "TRANSFER_FEE", name="fee_kind", create_type=False
-)
+fee_kind = postgresql.ENUM("STAMP_DUTY", "TRANSFER_FEE", name="fee_kind", create_type=False)
 company_action_type = postgresql.ENUM(
-    "CASH_DIVIDEND", "STOCK_DIVIDEND", "SPLIT",
-    name="company_action_type", create_type=False,
+    "CASH_DIVIDEND",
+    "STOCK_DIVIDEND",
+    "SPLIT",
+    name="company_action_type",
+    create_type=False,
 )
 
 
@@ -41,8 +50,10 @@ def _uuid() -> sa.Column:
 
 def _user() -> sa.Column:
     return sa.Column(
-        "user_id", postgresql.UUID(as_uuid=True),
-        sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False,
+        "user_id",
+        postgresql.UUID(as_uuid=True),
+        sa.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
     )
 
 
@@ -59,7 +70,11 @@ def _enable_rls(table: str) -> None:
 def upgrade() -> None:
     bind = op.get_bind()
     for enum in (
-        account_status, trade_side, trade_source, cash_entry_type, fee_kind,
+        account_status,
+        trade_side,
+        trade_source,
+        cash_entry_type,
+        fee_kind,
         company_action_type,
     ):
         enum.create(bind, checkfirst=True)
@@ -69,7 +84,9 @@ def upgrade() -> None:
         sa.Column("settlement_cycle", sa.Integer(), nullable=False, server_default="1"),
     )
     op.create_table(
-        "accounts", _uuid(), _user(),
+        "accounts",
+        _uuid(),
+        _user(),
         sa.Column("name", sa.String(120), nullable=False),
         sa.Column("currency", sa.String(3), nullable=False, server_default="CNY"),
         sa.Column("status", account_status, nullable=False, server_default="ACTIVE"),
@@ -84,7 +101,8 @@ def upgrade() -> None:
     op.create_index("ix_accounts_user_status", "accounts", ["user_id", "status"])
 
     op.create_table(
-        "statutory_fee_rules", _uuid(),
+        "statutory_fee_rules",
+        _uuid(),
         sa.Column("fee_kind", fee_kind, nullable=False),
         sa.Column(
             "security_type",
@@ -99,27 +117,40 @@ def upgrade() -> None:
         sa.Column("source_url", sa.String(1000), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint(
-            "fee_kind", "security_type", "side", "effective_from",
+            "fee_kind",
+            "security_type",
+            "side",
+            "effective_from",
             name="uq_fee_rule_effective",
         ),
     )
     op.create_index(
-        "ix_fee_rules_lookup", "statutory_fee_rules",
+        "ix_fee_rules_lookup",
+        "statutory_fee_rules",
         ["fee_kind", "security_type", "side", "effective_from"],
     )
 
     account_fk = lambda: sa.Column(  # noqa: E731
-        "account_id", postgresql.UUID(as_uuid=True),
-        sa.ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False,
+        "account_id",
+        postgresql.UUID(as_uuid=True),
+        sa.ForeignKey("accounts.id", ondelete="CASCADE"),
+        nullable=False,
     )
     instrument_fk = lambda: sa.Column(  # noqa: E731
-        "instrument_id", postgresql.UUID(as_uuid=True),
-        sa.ForeignKey("instruments.id", ondelete="RESTRICT"), nullable=False,
+        "instrument_id",
+        postgresql.UUID(as_uuid=True),
+        sa.ForeignKey("instruments.id", ondelete="RESTRICT"),
+        nullable=False,
     )
     op.create_table(
-        "trades", _uuid(), _user(), account_fk(), instrument_fk(),
+        "trades",
+        _uuid(),
+        _user(),
+        account_fk(),
+        instrument_fk(),
         sa.Column(
-            "confirmation_id", postgresql.UUID(as_uuid=True),
+            "confirmation_id",
+            postgresql.UUID(as_uuid=True),
             sa.ForeignKey("pre_action_confirmations.id", ondelete="SET NULL"),
         ),
         sa.Column("side", trade_side, nullable=False),
@@ -147,30 +178,38 @@ def upgrade() -> None:
         op.create_index(f"ix_trades_{name}", "trades", [name])
     op.create_index("ix_trades_account_time", "trades", ["account_id", "executed_at", "id"])
     op.create_index(
-        "ix_trades_user_instrument_time", "trades",
+        "ix_trades_user_instrument_time",
+        "trades",
         ["user_id", "instrument_id", "executed_at"],
     )
 
     op.create_table(
-        "trade_reversals", _uuid(), _user(), account_fk(),
+        "trade_reversals",
+        _uuid(),
+        _user(),
+        account_fk(),
         sa.Column(
-            "trade_id", postgresql.UUID(as_uuid=True),
-            sa.ForeignKey("trades.id", ondelete="CASCADE"), nullable=False,
+            "trade_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("trades.id", ondelete="CASCADE"),
+            nullable=False,
         ),
         sa.Column("reason", sa.Text(), nullable=False),
         sa.Column("idempotency_key", sa.String(120), nullable=False),
         sa.Column("reversed_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("trade_id", name="uq_trade_reversal_trade"),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_trade_reversal_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_trade_reversal_idempotency"),
     )
     for name in ("user_id", "account_id"):
         op.create_index(f"ix_trade_reversals_{name}", "trade_reversals", [name])
 
     op.create_table(
-        "account_company_actions", _uuid(), _user(), account_fk(), instrument_fk(),
+        "account_company_actions",
+        _uuid(),
+        _user(),
+        account_fk(),
+        instrument_fk(),
         sa.Column("action_type", company_action_type, nullable=False),
         sa.Column("effective_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("cash_amount", sa.Numeric(24, 6), nullable=False, server_default="0"),
@@ -179,29 +218,34 @@ def upgrade() -> None:
         sa.Column("note", sa.Text()),
         sa.Column("idempotency_key", sa.String(120), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_company_action_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_company_action_idempotency"),
     )
     for name in ("user_id", "account_id", "instrument_id"):
         op.create_index(f"ix_account_company_actions_{name}", "account_company_actions", [name])
     op.create_index(
-        "ix_company_actions_account_time", "account_company_actions",
+        "ix_company_actions_account_time",
+        "account_company_actions",
         ["account_id", "effective_at", "id"],
     )
 
     op.create_table(
-        "cash_ledger_entries", _uuid(), _user(), account_fk(),
+        "cash_ledger_entries",
+        _uuid(),
+        _user(),
+        account_fk(),
         sa.Column(
-            "trade_id", postgresql.UUID(as_uuid=True),
+            "trade_id",
+            postgresql.UUID(as_uuid=True),
             sa.ForeignKey("trades.id", ondelete="CASCADE"),
         ),
         sa.Column(
-            "reversal_id", postgresql.UUID(as_uuid=True),
+            "reversal_id",
+            postgresql.UUID(as_uuid=True),
             sa.ForeignKey("trade_reversals.id", ondelete="CASCADE"),
         ),
         sa.Column(
-            "company_action_id", postgresql.UUID(as_uuid=True),
+            "company_action_id",
+            postgresql.UUID(as_uuid=True),
             sa.ForeignKey("account_company_actions.id", ondelete="CASCADE"),
         ),
         sa.Column("entry_type", cash_entry_type, nullable=False),
@@ -210,19 +254,22 @@ def upgrade() -> None:
         sa.Column("description", sa.String(500), nullable=False),
         sa.Column("idempotency_key", sa.String(120), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_cash_entry_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_cash_entry_idempotency"),
     )
     for name in ("user_id", "account_id", "trade_id", "reversal_id", "company_action_id"):
         op.create_index(f"ix_cash_ledger_entries_{name}", "cash_ledger_entries", [name])
     op.create_index(
-        "ix_cash_entries_account_time", "cash_ledger_entries",
+        "ix_cash_entries_account_time",
+        "cash_ledger_entries",
         ["account_id", "occurred_at", "id"],
     )
 
     op.create_table(
-        "position_projections", _uuid(), _user(), account_fk(), instrument_fk(),
+        "position_projections",
+        _uuid(),
+        _user(),
+        account_fk(),
+        instrument_fk(),
         sa.Column("quantity", sa.Numeric(20, 6), nullable=False, server_default="0"),
         sa.Column("total_cost", sa.Numeric(24, 6), nullable=False, server_default="0"),
         sa.Column("average_cost", sa.Numeric(20, 6), nullable=False, server_default="0"),
@@ -230,18 +277,18 @@ def upgrade() -> None:
         sa.Column("dividend_income", sa.Numeric(24, 6), nullable=False, server_default="0"),
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "account_id", "instrument_id", name="uq_position_account_instrument"
-        ),
+        sa.UniqueConstraint("account_id", "instrument_id", name="uq_position_account_instrument"),
     )
     for name in ("user_id", "account_id", "instrument_id"):
         op.create_index(f"ix_position_projections_{name}", "position_projections", [name])
-    op.create_index(
-        "ix_positions_user_account", "position_projections", ["user_id", "account_id"]
-    )
+    op.create_index("ix_positions_user_account", "position_projections", ["user_id", "account_id"])
 
     op.create_table(
-        "position_lots", _uuid(), _user(), account_fk(), instrument_fk(),
+        "position_lots",
+        _uuid(),
+        _user(),
+        account_fk(),
+        instrument_fk(),
         sa.Column("source_type", sa.String(40), nullable=False),
         sa.Column("source_id", postgresql.UUID(as_uuid=True), nullable=False),
         sa.Column("acquired_on", sa.Date(), nullable=False),
@@ -254,13 +301,19 @@ def upgrade() -> None:
     for name in ("user_id", "account_id", "instrument_id"):
         op.create_index(f"ix_position_lots_{name}", "position_lots", [name])
     op.create_index(
-        "ix_position_lots_account_instrument_sellable", "position_lots",
+        "ix_position_lots_account_instrument_sellable",
+        "position_lots",
         ["account_id", "instrument_id", "sellable_on"],
     )
 
     for table in (
-        "accounts", "trades", "trade_reversals", "account_company_actions",
-        "cash_ledger_entries", "position_projections", "position_lots",
+        "accounts",
+        "trades",
+        "trade_reversals",
+        "account_company_actions",
+        "cash_ledger_entries",
+        "position_projections",
+        "position_lots",
     ):
         _enable_rls(table)
 
@@ -282,10 +335,16 @@ def upgrade() -> None:
 
     fee_table = sa.table(
         "statutory_fee_rules",
-        sa.column("id"), sa.column("fee_kind"), sa.column("security_type"),
-        sa.column("side"), sa.column("rate"), sa.column("effective_from"),
-        sa.column("effective_until"), sa.column("source_name"),
-        sa.column("source_url"), sa.column("created_at"),
+        sa.column("id"),
+        sa.column("fee_kind"),
+        sa.column("security_type"),
+        sa.column("side"),
+        sa.column("rate"),
+        sa.column("effective_from"),
+        sa.column("effective_until"),
+        sa.column("source_name"),
+        sa.column("source_url"),
+        sa.column("created_at"),
     )
     now = datetime.now(UTC)
     tax_url = "https://fgk.chinatax.gov.cn/zcfgk/c102416/c5211343/content.html"
@@ -302,24 +361,39 @@ def upgrade() -> None:
         [
             {
                 "id": UUID("40000000-0000-4000-8000-000000000001"),
-                "fee_kind": "STAMP_DUTY", "security_type": "STOCK", "side": "SELL",
-                "rate": Decimal("0.0005"), "effective_from": date(2023, 8, 28),
-                "effective_until": None, "source_name": "财政部、税务总局公告",
-                "source_url": tax_url, "created_at": now,
+                "fee_kind": "STAMP_DUTY",
+                "security_type": "STOCK",
+                "side": "SELL",
+                "rate": Decimal("0.0005"),
+                "effective_from": date(2023, 8, 28),
+                "effective_until": None,
+                "source_name": "财政部、税务总局公告",
+                "source_url": tax_url,
+                "created_at": now,
             },
             {
                 "id": UUID("40000000-0000-4000-8000-000000000002"),
-                "fee_kind": "TRANSFER_FEE", "security_type": "STOCK", "side": "BUY",
-                "rate": Decimal("0.00001"), "effective_from": date(2022, 4, 29),
-                "effective_until": None, "source_name": "中国结算证券登记结算收费表",
-                "source_url": transfer_url, "created_at": now,
+                "fee_kind": "TRANSFER_FEE",
+                "security_type": "STOCK",
+                "side": "BUY",
+                "rate": Decimal("0.00001"),
+                "effective_from": date(2022, 4, 29),
+                "effective_until": None,
+                "source_name": "中国结算证券登记结算收费表",
+                "source_url": transfer_url,
+                "created_at": now,
             },
             {
                 "id": UUID("40000000-0000-4000-8000-000000000003"),
-                "fee_kind": "TRANSFER_FEE", "security_type": "STOCK", "side": "SELL",
-                "rate": Decimal("0.00001"), "effective_from": date(2022, 4, 29),
-                "effective_until": None, "source_name": "中国结算证券登记结算收费表",
-                "source_url": transfer_url, "created_at": now,
+                "fee_kind": "TRANSFER_FEE",
+                "security_type": "STOCK",
+                "side": "SELL",
+                "rate": Decimal("0.00001"),
+                "effective_from": date(2022, 4, 29),
+                "effective_until": None,
+                "source_name": "中国结算证券登记结算收费表",
+                "source_url": transfer_url,
+                "created_at": now,
             },
         ],
     )
@@ -330,14 +404,23 @@ def downgrade() -> None:
         op.execute(f"DROP TRIGGER IF EXISTS {table}_immutable ON {table}")
     op.execute("DROP FUNCTION IF EXISTS block_account_fact_mutation")
     for table in (
-        "position_lots", "position_projections", "cash_ledger_entries",
-        "account_company_actions", "trade_reversals", "trades",
-        "statutory_fee_rules", "accounts",
+        "position_lots",
+        "position_projections",
+        "cash_ledger_entries",
+        "account_company_actions",
+        "trade_reversals",
+        "trades",
+        "statutory_fee_rules",
+        "accounts",
     ):
         op.drop_table(table)
     op.drop_column("instruments", "settlement_cycle")
     for enum in (
-        company_action_type, fee_kind, cash_entry_type, trade_source,
-        trade_side, account_status,
+        company_action_type,
+        fee_kind,
+        cash_entry_type,
+        trade_source,
+        trade_side,
+        account_status,
     ):
         enum.drop(op.get_bind(), checkfirst=True)

@@ -51,6 +51,7 @@ class MarketSyncCreate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     canonical_code: str | None = Field(default=None, pattern=r"^\d{6}\.(SH|SZ)$")
+    benchmark_code: str | None = Field(default=None, pattern=r"^\d{6}\.SH$")
 
     @model_validator(mode="after")
     def validate_dates(self) -> "MarketSyncCreate":
@@ -61,6 +62,8 @@ class MarketSyncCreate(BaseModel):
                 raise ValueError("结束日期不能早于开始日期")
             if (self.end_date - self.start_date).days > 366:
                 raise ValueError("单次同步跨度不能超过366天")
+        if self.canonical_code and self.benchmark_code:
+            raise ValueError("股票和基准指数不能在同一任务中同步")
         return self
 
 

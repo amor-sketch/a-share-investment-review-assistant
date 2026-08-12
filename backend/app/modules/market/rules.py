@@ -23,9 +23,7 @@ def load_market_rule_engine(db: Session) -> MarketRuleEngine:
             lot_size=row.lot_size,
             price_tick=Decimal(row.price_tick),
             price_limit_ratio=(
-                Decimal(row.price_limit_ratio)
-                if row.price_limit_ratio is not None
-                else None
+                Decimal(row.price_limit_ratio) if row.price_limit_ratio is not None else None
             ),
             initial_stage_open_days=row.initial_stage_open_days,
             sessions=tuple(

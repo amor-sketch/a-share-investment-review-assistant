@@ -62,9 +62,7 @@ def upgrade() -> None:
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "exchange", "symbol", name="uq_instruments_exchange_symbol"
-        ),
+        sa.UniqueConstraint("exchange", "symbol", name="uq_instruments_exchange_symbol"),
         sa.UniqueConstraint("canonical_code"),
     )
     op.create_index(
