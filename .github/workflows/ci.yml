@@ -3,6 +3,11 @@ on:
   push:
   pull_request:
 jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --env-file .env.example config --quiet
   backend:
     runs-on: ubuntu-latest
     services:

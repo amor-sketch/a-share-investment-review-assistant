@@ -45,4 +45,3 @@ def decode_access_token(token: str, settings: Settings) -> tuple[UUID, UUID]:
     if payload.get("type") != "access":
         raise jwt.InvalidTokenError("unexpected token type")
     return UUID(payload["sub"]), UUID(payload["sid"])
-

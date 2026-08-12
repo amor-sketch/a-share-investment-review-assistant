@@ -155,11 +155,6 @@ class InvestmentCycleStatus(enum.StrEnum):
     VOID = "VOID"
 
 
-class ReviewStatus(enum.StrEnum):
-    DRAFT = "DRAFT"
-    PUBLISHED = "PUBLISHED"
-
-
 class ImportStatus(enum.StrEnum):
     UPLOADED = "UPLOADED"
     PREVIEWED = "PREVIEWED"
@@ -232,6 +227,79 @@ class BrokerSyncStatus(enum.StrEnum):
     RUNNING = "RUNNING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
+
+
+class OpportunityStatus(enum.StrEnum):
+    INBOX = "INBOX"
+    RESEARCHING = "RESEARCHING"
+    WAITING = "WAITING"
+    READY = "READY"
+    PAUSED = "PAUSED"
+    REJECTED = "REJECTED"
+
+
+class OpportunityTrack(enum.StrEnum):
+    WAITING_PRICE = "WAITING_PRICE"
+    LONG_TERM = "LONG_TERM"
+
+
+class DailyTaskStatus(enum.StrEnum):
+    PENDING = "PENDING"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+    SKIPPED = "SKIPPED"
+
+
+class ExecutionReviewStatus(enum.StrEnum):
+    PENDING = "PENDING"
+    COMPLETED = "COMPLETED"
+
+
+class OperatingReviewPeriod(enum.StrEnum):
+    WEEKLY = "WEEKLY"
+    MONTHLY = "MONTHLY"
+
+
+class InvestmentMemoryNoteKind(enum.StrEnum):
+    IDEA = "IDEA"
+    QUESTION = "QUESTION"
+    OBSERVATION = "OBSERVATION"
+    TO_VERIFY = "TO_VERIFY"
+
+
+class InvestmentMemoryNoteStatus(enum.StrEnum):
+    ACTIVE = "ACTIVE"
+    ARCHIVED = "ARCHIVED"
+
+
+class ReconciliationStatus(enum.StrEnum):
+    OPEN = "OPEN"
+    RESOLVED = "RESOLVED"
+
+
+class PortfolioRole(enum.StrEnum):
+    FORWARD = "FORWARD"
+    MIDFIELD = "MIDFIELD"
+    DEFENSE = "DEFENSE"
+
+
+class PositionPlanLevelStatus(enum.StrEnum):
+    UNTRIGGERED = "UNTRIGGERED"
+    TRIGGERED = "TRIGGERED"
+    EXECUTED = "EXECUTED"
+    IGNORED = "IGNORED"
+
+
+class RealtimeQuoteStatus(enum.StrEnum):
+    LIVE = "LIVE"
+    CLOSED = "CLOSED"
+    STALE = "STALE"
+    MISSING = "MISSING"
+
+
+class AccountVerificationStatus(enum.StrEnum):
+    VERIFIED = "VERIFIED"
+    MISMATCH = "MISMATCH"
 
 
 class User(Base):
@@ -329,9 +397,7 @@ class Instrument(Base):
     canonical_code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(120))
     pinyin: Mapped[str] = mapped_column(String(240), default="")
-    security_type: Mapped[SecurityType] = mapped_column(
-        Enum(SecurityType, name="security_type")
-    )
+    security_type: Mapped[SecurityType] = mapped_column(Enum(SecurityType, name="security_type"))
     board: Mapped[Board] = mapped_column(Enum(Board, name="instrument_board"))
     status: Mapped[InstrumentStatus] = mapped_column(
         Enum(InstrumentStatus, name="instrument_status"),
@@ -420,9 +486,7 @@ class JudgmentVersion(Base):
     __tablename__ = "judgment_versions"
     __table_args__ = (
         UniqueConstraint("judgment_id", "version_no", name="uq_judgment_versions_number"),
-        UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_judgment_version_idempotency"
-        ),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_judgment_version_idempotency"),
         Index("ix_judgment_versions_user_created", "user_id", "created_at"),
     )
 
@@ -519,9 +583,7 @@ class ActionPlanVersion(Base):
     __tablename__ = "action_plan_versions"
     __table_args__ = (
         UniqueConstraint("plan_id", "version_no", name="uq_action_plan_versions_number"),
-        UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_plan_version_idempotency"
-        ),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_plan_version_idempotency"),
         Index("ix_action_plan_versions_user_created", "user_id", "created_at"),
     )
 
@@ -575,6 +637,11 @@ class PlanTrigger(Base):
     )
     plan_version_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("action_plan_versions.id", ondelete="RESTRICT"), index=True
+    )
+    position_plan_level_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("stock_position_plan_level_versions.id", ondelete="SET NULL"),
+        index=True,
     )
     source: Mapped[TriggerSource] = mapped_column(Enum(TriggerSource, name="trigger_source"))
     status: Mapped[TriggerStatus] = mapped_column(
@@ -637,6 +704,122 @@ class Account(Base):
     )
 
 
+class AccountOpeningSnapshot(Base):
+    __tablename__ = "account_opening_snapshots"
+    __table_args__ = (
+        UniqueConstraint("account_id", name="uq_account_opening_snapshot_account"),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_account_opening_snapshot_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), unique=True
+    )
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cash_balance: Mapped[Decimal] = mapped_column(Numeric(24, 6))
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    positions: Mapped[list["AccountOpeningPosition"]] = relationship(
+        back_populates="snapshot", order_by="AccountOpeningPosition.instrument_id"
+    )
+
+
+class AccountOpeningPosition(Base):
+    __tablename__ = "account_opening_positions"
+    __table_args__ = (
+        UniqueConstraint(
+            "snapshot_id", "instrument_id", name="uq_account_opening_position_instrument"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("account_opening_snapshots.id", ondelete="CASCADE"),
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    sellable_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    average_cost: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    snapshot: Mapped[AccountOpeningSnapshot] = relationship(back_populates="positions")
+    instrument: Mapped["Instrument"] = relationship()
+
+
+class AccountVerification(Base):
+    __tablename__ = "account_verifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_account_verification_key"),
+        Index("ix_account_verifications_account_time", "account_id", "as_of"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reported_cash: Mapped[Decimal] = mapped_column(Numeric(24, 6))
+    status: Mapped[AccountVerificationStatus] = mapped_column(
+        Enum(AccountVerificationStatus, name="account_verification_status")
+    )
+    difference_count: Mapped[int] = mapped_column(Integer, default=0)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    positions: Mapped[list["AccountVerificationPosition"]] = relationship(
+        back_populates="verification", order_by="AccountVerificationPosition.instrument_id"
+    )
+
+
+class AccountVerificationPosition(Base):
+    __tablename__ = "account_verification_positions"
+    __table_args__ = (
+        UniqueConstraint(
+            "verification_id", "instrument_id", name="uq_account_verification_position"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    verification_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("account_verifications.id", ondelete="CASCADE"),
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    reported_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    reported_sellable_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    reported_average_cost: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    verification: Mapped[AccountVerification] = relationship(back_populates="positions")
+    instrument: Mapped["Instrument"] = relationship()
+
+
 class StatutoryFeeRule(Base):
     __tablename__ = "statutory_fee_rules"
     __table_args__ = (
@@ -652,9 +835,7 @@ class StatutoryFeeRule(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     fee_kind: Mapped[FeeKind] = mapped_column(Enum(FeeKind, name="fee_kind"))
-    security_type: Mapped[SecurityType] = mapped_column(
-        Enum(SecurityType, name="security_type")
-    )
+    security_type: Mapped[SecurityType] = mapped_column(Enum(SecurityType, name="security_type"))
     side: Mapped[TradeSide] = mapped_column(Enum(TradeSide, name="trade_side"))
     rate: Mapped[Decimal] = mapped_column(Numeric(16, 10))
     effective_from: Mapped[date] = mapped_column(Date)
@@ -758,9 +939,7 @@ class CashLedgerEntry(Base):
         ForeignKey("account_company_actions.id", ondelete="CASCADE"),
         index=True,
     )
-    entry_type: Mapped[CashEntryType] = mapped_column(
-        Enum(CashEntryType, name="cash_entry_type")
-    )
+    entry_type: Mapped[CashEntryType] = mapped_column(Enum(CashEntryType, name="cash_entry_type"))
     amount: Mapped[Decimal] = mapped_column(Numeric(24, 6))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     description: Mapped[str] = mapped_column(String(500))
@@ -890,8 +1069,13 @@ class InvestmentCycle(Base):
     )
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    opening_trade_id: Mapped[uuid.UUID] = mapped_column(
+    opening_trade_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trades.id", ondelete="CASCADE")
+    )
+    opening_position_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("account_opening_positions.id", ondelete="RESTRICT"),
+        index=True,
     )
     closing_trade_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trades.id", ondelete="CASCADE")
@@ -929,73 +1113,10 @@ class CycleTradeLink(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
-class InvestmentReview(Base):
-    __tablename__ = "investment_reviews"
-    __table_args__ = (
-        UniqueConstraint("cycle_id", name="uq_investment_review_cycle"),
-        Index("ix_investment_reviews_user_updated", "user_id", "updated_at"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
-    )
-    cycle_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("investment_cycles.id", ondelete="CASCADE"), unique=True
-    )
-    status: Mapped[ReviewStatus] = mapped_column(
-        Enum(ReviewStatus, name="investment_review_status"), default=ReviewStatus.DRAFT
-    )
-    plan_adherence: Mapped[int | None] = mapped_column(Integer)
-    outcome_summary: Mapped[str] = mapped_column(Text, default="")
-    what_worked: Mapped[str] = mapped_column(Text, default="")
-    what_failed: Mapped[str] = mapped_column(Text, default="")
-    lessons: Mapped[str] = mapped_column(Text, default="")
-    next_rules: Mapped[list[str]] = mapped_column(JSONB, default=list)
-    draft_version: Mapped[int] = mapped_column(Integer, default=1)
-    published_version_count: Mapped[int] = mapped_column(Integer, default=0)
-    last_published_draft_version: Mapped[int] = mapped_column(Integer, default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utc_now, onupdate=utc_now
-    )
-
-
-class InvestmentReviewVersion(Base):
-    __tablename__ = "investment_review_versions"
-    __table_args__ = (
-        UniqueConstraint("review_id", "version_no", name="uq_review_version_number"),
-        UniqueConstraint("user_id", "idempotency_key", name="uq_review_version_idempotency"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
-    )
-    review_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("investment_reviews.id", ondelete="CASCADE"), index=True
-    )
-    cycle_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("investment_cycles.id", ondelete="CASCADE"), index=True
-    )
-    version_no: Mapped[int] = mapped_column(Integer)
-    plan_adherence: Mapped[int] = mapped_column(Integer)
-    outcome_summary: Mapped[str] = mapped_column(Text)
-    what_worked: Mapped[str] = mapped_column(Text)
-    what_failed: Mapped[str] = mapped_column(Text)
-    lessons: Mapped[str] = mapped_column(Text)
-    next_rules: Mapped[list[str]] = mapped_column(JSONB)
-    change_reason: Mapped[str | None] = mapped_column(Text)
-    idempotency_key: Mapped[str] = mapped_column(String(120))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
-
-
 class TimelineEntry(Base):
     __tablename__ = "timeline_entries"
     __table_args__ = (
-        UniqueConstraint(
-            "user_id", "source_type", "source_id", name="uq_timeline_source"
-        ),
+        UniqueConstraint("user_id", "source_type", "source_id", name="uq_timeline_source"),
         Index(
             "ix_timeline_user_instrument_time",
             "user_id",
@@ -1077,9 +1198,7 @@ class ImportRow(Base):
     raw_data: Mapped[dict[str, str]] = mapped_column(JSONB)
     normalized_data: Mapped[dict[str, str]] = mapped_column(JSONB, default=dict)
     fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
-    status: Mapped[ImportRowStatus] = mapped_column(
-        Enum(ImportRowStatus, name="import_row_status")
-    )
+    status: Mapped[ImportRowStatus] = mapped_column(Enum(ImportRowStatus, name="import_row_status"))
     error_message: Mapped[str | None] = mapped_column(Text)
     trade_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("trades.id", ondelete="SET NULL")
@@ -1091,7 +1210,9 @@ class ImportedTradeFingerprint(Base):
     __tablename__ = "imported_trade_fingerprints"
     __table_args__ = (
         UniqueConstraint(
-            "user_id", "account_id", "fingerprint",
+            "user_id",
+            "account_id",
+            "fingerprint",
             name="uq_imported_trade_fingerprint",
         ),
     )
@@ -1201,6 +1322,24 @@ class DataSourceConfig(Base):
     )
 
 
+class MarketDataUsageMonthly(Base):
+    __tablename__ = "market_data_usage_monthly"
+    __table_args__ = (
+        UniqueConstraint("provider", "month", name="uq_market_data_usage_provider_month"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    provider: Mapped[str] = mapped_column(String(80), index=True)
+    month: Mapped[date] = mapped_column(Date)
+    data_cells: Mapped[int] = mapped_column(Integer, default=0)
+    request_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
 class MarketSyncJob(Base):
     __tablename__ = "market_sync_jobs"
     __table_args__ = (Index("ix_market_sync_jobs_created", "created_at"),)
@@ -1210,9 +1349,7 @@ class MarketSyncJob(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
     provider: Mapped[str] = mapped_column(String(80))
-    kind: Mapped[MarketSyncKind] = mapped_column(
-        Enum(MarketSyncKind, name="market_sync_kind")
-    )
+    kind: Mapped[MarketSyncKind] = mapped_column(Enum(MarketSyncKind, name="market_sync_kind"))
     status: Mapped[MarketSyncStatus] = mapped_column(
         Enum(MarketSyncStatus, name="market_sync_status"),
         default=MarketSyncStatus.PENDING,
@@ -1266,6 +1403,75 @@ class DailyBar(Base):
     source_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class LatestQuote(Base):
+    __tablename__ = "latest_quotes"
+    __table_args__ = (
+        UniqueConstraint("instrument_id", name="uq_latest_quote_instrument"),
+        Index("ix_latest_quotes_status_time", "status", "quote_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="CASCADE"), index=True
+    )
+    latest_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    open_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    high_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    low_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    quote_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    source: Mapped[str] = mapped_column(String(80))
+    status: Mapped[RealtimeQuoteStatus] = mapped_column(
+        Enum(RealtimeQuoteStatus, name="realtime_quote_status")
+    )
+
+    instrument: Mapped["Instrument"] = relationship()
+
+
+class BenchmarkDailyBar(Base):
+    __tablename__ = "benchmark_daily_bars"
+    __table_args__ = (
+        UniqueConstraint("benchmark_code", "trade_date", name="uq_benchmark_daily_bar"),
+        Index("ix_benchmark_bars_code_date", "benchmark_code", "trade_date"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    benchmark_code: Mapped[str] = mapped_column(String(20))
+    trade_date: Mapped[date] = mapped_column(Date)
+    open_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    high_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    low_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    close_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    previous_close: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    source: Mapped[str] = mapped_column(String(80))
+    source_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TradeResultAnnotation(Base):
+    __tablename__ = "trade_result_annotations"
+    __table_args__ = (
+        UniqueConstraint("user_id", "trade_id", name="uq_trade_result_annotation_trade"),
+        UniqueConstraint(
+            "user_id", "last_idempotency_key", name="uq_trade_result_annotation_idempotency"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    trade_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trades.id", ondelete="CASCADE"), index=True
+    )
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    last_idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
 class MarketRuleVersion(Base):
     __tablename__ = "market_rule_versions"
     __table_args__ = (
@@ -1290,13 +1496,9 @@ class MarketRuleVersion(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     exchange: Mapped[Exchange] = mapped_column(Enum(Exchange, name="exchange"))
     board: Mapped[Board] = mapped_column(Enum(Board, name="instrument_board"))
-    security_type: Mapped[SecurityType] = mapped_column(
-        Enum(SecurityType, name="security_type")
-    )
+    security_type: Mapped[SecurityType] = mapped_column(Enum(SecurityType, name="security_type"))
     risk_warning: Mapped[bool] = mapped_column(Boolean, default=False)
-    listing_stage: Mapped[ListingStage] = mapped_column(
-        Enum(ListingStage, name="listing_stage")
-    )
+    listing_stage: Mapped[ListingStage] = mapped_column(Enum(ListingStage, name="listing_stage"))
     effective_from: Mapped[date] = mapped_column(Date)
     effective_until: Mapped[date | None] = mapped_column(Date)
     settlement_cycle: Mapped[int] = mapped_column(Integer)
@@ -1436,3 +1638,514 @@ class BrokerTradeFingerprint(Base):
     )
     external_ref: Mapped[str] = mapped_column(String(240))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class RiskSetting(Base):
+    __tablename__ = "risk_settings"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_risk_settings_user"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    single_position_limit: Mapped[Decimal | None] = mapped_column(Numeric(12, 8))
+    top_five_limit: Mapped[Decimal | None] = mapped_column(Numeric(12, 8))
+    minimum_cash_ratio: Mapped[Decimal | None] = mapped_column(Numeric(12, 8))
+    benchmark_code: Mapped[str] = mapped_column(String(20), default="000300.SH")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class Opportunity(Base):
+    __tablename__ = "opportunities"
+    __table_args__ = (
+        UniqueConstraint("user_id", "instrument_id", name="uq_opportunity_user_instrument"),
+        Index("ix_opportunities_user_status_priority", "user_id", "status", "priority"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    status: Mapped[OpportunityStatus] = mapped_column(
+        Enum(OpportunityStatus, name="opportunity_status"), default=OpportunityStatus.INBOX
+    )
+    track_type: Mapped[OpportunityTrack] = mapped_column(
+        Enum(OpportunityTrack, name="opportunity_track"), default=OpportunityTrack.LONG_TERM
+    )
+    target_buy_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    priority: Mapped[int] = mapped_column(Integer, default=3)
+    research_reason: Mapped[str] = mapped_column(Text, default="")
+    next_action: Mapped[str] = mapped_column(Text, default="")
+    review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    instrument: Mapped[Instrument] = relationship()
+
+
+class OpportunityStatusEvent(Base):
+    __tablename__ = "opportunity_status_events"
+    __table_args__ = (
+        Index("ix_opportunity_events_opportunity_time", "opportunity_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    opportunity_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("opportunities.id", ondelete="CASCADE"), index=True
+    )
+    from_status: Mapped[OpportunityStatus | None] = mapped_column(
+        Enum(OpportunityStatus, name="opportunity_status")
+    )
+    to_status: Mapped[OpportunityStatus] = mapped_column(
+        Enum(OpportunityStatus, name="opportunity_status")
+    )
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class Valuation(Base):
+    __tablename__ = "valuations"
+    __table_args__ = (
+        UniqueConstraint("user_id", "instrument_id", name="uq_valuation_user_instrument"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    bear_price: Mapped[Decimal] = mapped_column(Numeric(20, 6), default=Decimal("0"))
+    base_price: Mapped[Decimal] = mapped_column(Numeric(20, 6), default=Decimal("0"))
+    bull_price: Mapped[Decimal] = mapped_column(Numeric(20, 6), default=Decimal("0"))
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    source_note: Mapped[str] = mapped_column(Text, default="")
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    draft_version: Mapped[int] = mapped_column(Integer, default=1)
+    published_version_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_published_draft_version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class ValuationVersion(Base):
+    __tablename__ = "valuation_versions"
+    __table_args__ = (
+        UniqueConstraint("valuation_id", "version_no", name="uq_valuation_version_number"),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_valuation_version_idempotency"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    valuation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("valuations.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    bear_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    base_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    bull_price: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    rationale: Mapped[str] = mapped_column(Text)
+    source_note: Mapped[str] = mapped_column(Text)
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    change_reason: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class StockPositionPlan(Base):
+    __tablename__ = "stock_position_plans"
+    __table_args__ = (
+        UniqueConstraint("user_id", "instrument_id", name="uq_stock_position_plan_owner_stock"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    current_version: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    versions: Mapped[list["StockPositionPlanVersion"]] = relationship(
+        back_populates="plan", order_by="StockPositionPlanVersion.version_no"
+    )
+
+
+class StockPositionPlanVersion(Base):
+    __tablename__ = "stock_position_plan_versions"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "version_no", name="uq_stock_position_plan_version"),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_stock_position_plan_idempotency"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("stock_position_plans.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    portfolio_role: Mapped[PortfolioRole] = mapped_column(
+        Enum(PortfolioRole, name="portfolio_role")
+    )
+    target_quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    target_weight: Mapped[Decimal] = mapped_column(Numeric(12, 8))
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    plan: Mapped[StockPositionPlan] = relationship(back_populates="versions")
+    levels: Mapped[list["StockPositionPlanLevelVersion"]] = relationship(
+        back_populates="plan_version", order_by="StockPositionPlanLevelVersion.level_no"
+    )
+
+
+class StockPositionPlanLevelVersion(Base):
+    __tablename__ = "stock_position_plan_level_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "plan_version_id", "side", "level_no", name="uq_stock_position_plan_level"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    plan_version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("stock_position_plan_versions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    side: Mapped[PlanAction] = mapped_column(Enum(PlanAction, name="plan_action"))
+    level_no: Mapped[int] = mapped_column(Integer)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    status: Mapped[PositionPlanLevelStatus] = mapped_column(
+        Enum(PositionPlanLevelStatus, name="position_plan_level_status")
+    )
+    legacy_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("action_plans.id", ondelete="SET NULL"), index=True
+    )
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("plan_triggers.id", ondelete="SET NULL"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    plan_version: Mapped[StockPositionPlanVersion] = relationship(back_populates="levels")
+
+
+class DailyTask(Base):
+    __tablename__ = "daily_tasks"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_daily_task_idempotency"),
+        Index("ix_daily_tasks_user_due_status", "user_id", "due_at", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="SET NULL"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(240))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    task_type: Mapped[str] = mapped_column(String(60), default="MANUAL")
+    is_mandatory: Mapped[bool] = mapped_column(Boolean, default=False)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[DailyTaskStatus] = mapped_column(
+        Enum(DailyTaskStatus, name="daily_task_status"), default=DailyTaskStatus.PENDING
+    )
+    completion_note: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    instrument: Mapped[Instrument | None] = relationship()
+
+
+class PlanExecutionReview(Base):
+    __tablename__ = "plan_execution_reviews"
+    __table_args__ = (
+        UniqueConstraint("user_id", "trade_id", "horizon", name="uq_plan_execution_review"),
+        UniqueConstraint(
+            "user_id", "last_idempotency_key", name="uq_plan_execution_review_idempotency"
+        ),
+        Index("ix_plan_execution_reviews_user_status", "user_id", "status", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    trade_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trades.id", ondelete="CASCADE"), index=True
+    )
+    horizon: Mapped[int] = mapped_column(Integer)
+    status: Mapped[ExecutionReviewStatus] = mapped_column(
+        Enum(ExecutionReviewStatus, name="execution_review_status"),
+        default=ExecutionReviewStatus.PENDING,
+    )
+    conclusion: Mapped[str] = mapped_column(Text, default="")
+    discipline_note: Mapped[str] = mapped_column(Text, default="")
+    next_improvement: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    last_idempotency_key: Mapped[str] = mapped_column(String(120))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class OperatingReview(Base):
+    __tablename__ = "operating_reviews"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "period_type", "period_start", name="uq_operating_review_period"
+        ),
+        Index("ix_operating_reviews_user_period", "user_id", "period_start"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    period_type: Mapped[OperatingReviewPeriod] = mapped_column(
+        Enum(OperatingReviewPeriod, name="operating_review_period")
+    )
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    conclusions: Mapped[str] = mapped_column(Text, default="")
+    priorities: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    metrics_snapshot: Mapped[dict[str, object]] = mapped_column(JSONB, default=dict)
+    draft_version: Mapped[int] = mapped_column(Integer, default=1)
+    published_version_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class OperatingReviewVersion(Base):
+    __tablename__ = "operating_review_versions"
+    __table_args__ = (
+        UniqueConstraint("review_id", "version_no", name="uq_operating_review_version"),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_operating_review_idempotency"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    review_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("operating_reviews.id", ondelete="CASCADE"), index=True
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    conclusions: Mapped[str] = mapped_column(Text)
+    priorities: Mapped[list[str]] = mapped_column(JSONB)
+    metrics_snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
+    change_reason: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class InvestmentMemoryNote(Base):
+    __tablename__ = "investment_memory_notes"
+    __table_args__ = (
+        UniqueConstraint("user_id", "creation_idempotency_key", name="uq_memory_note_create_key"),
+        Index("ix_memory_notes_user_instrument_updated", "user_id", "instrument_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    status: Mapped[InvestmentMemoryNoteStatus] = mapped_column(
+        Enum(InvestmentMemoryNoteStatus, name="investment_memory_note_status"),
+        default=InvestmentMemoryNoteStatus.ACTIVE,
+    )
+    current_version: Mapped[int] = mapped_column(Integer, default=1)
+    creation_idempotency_key: Mapped[str] = mapped_column(String(120))
+    last_idempotency_key: Mapped[str] = mapped_column(String(120))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+    instrument: Mapped[Instrument] = relationship()
+    versions: Mapped[list["InvestmentMemoryNoteVersion"]] = relationship(
+        back_populates="note", cascade="all, delete-orphan"
+    )
+
+
+class InvestmentMemoryNoteVersion(Base):
+    __tablename__ = "investment_memory_note_versions"
+    __table_args__ = (
+        UniqueConstraint("note_id", "version_no", name="uq_memory_note_version"),
+        UniqueConstraint("user_id", "idempotency_key", name="uq_memory_note_version_key"),
+        Index("ix_memory_note_versions_user_note", "user_id", "note_id", "version_no"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    note_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("investment_memory_notes.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    version_no: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[InvestmentMemoryNoteKind] = mapped_column(
+        Enum(InvestmentMemoryNoteKind, name="investment_memory_note_kind")
+    )
+    title: Mapped[str] = mapped_column(String(80))
+    body: Mapped[str] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    note: Mapped[InvestmentMemoryNote] = relationship(back_populates="versions")
+
+
+class BrokerBalanceSnapshot(Base):
+    __tablename__ = "broker_balance_snapshots"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "external_ref", name="uq_broker_balance_external"),
+        Index("ix_broker_balances_user_time", "user_id", "as_of"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("broker_connections.id", ondelete="CASCADE"), index=True
+    )
+    external_ref: Mapped[str] = mapped_column(String(240))
+    cash_balance: Mapped[Decimal] = mapped_column(Numeric(24, 6))
+    total_assets: Mapped[Decimal] = mapped_column(Numeric(24, 6))
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class BrokerPositionSnapshot(Base):
+    __tablename__ = "broker_position_snapshots"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "external_ref", name="uq_broker_position_external"),
+        Index("ix_broker_positions_user_time", "user_id", "as_of"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("broker_connections.id", ondelete="CASCADE"), index=True
+    )
+    instrument_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("instruments.id", ondelete="RESTRICT"), index=True
+    )
+    external_ref: Mapped[str] = mapped_column(String(240))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    market_value: Mapped[Decimal | None] = mapped_column(Numeric(24, 6))
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class BrokerRawRecord(Base):
+    __tablename__ = "broker_raw_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "connection_id", "record_type", "external_ref", name="uq_broker_raw_record"
+        ),
+        Index("ix_broker_raw_user_received", "user_id", "received_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("broker_connections.id", ondelete="CASCADE"), index=True
+    )
+    record_type: Mapped[str] = mapped_column(String(40))
+    external_ref: Mapped[str] = mapped_column(String(240))
+    encrypted_payload: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class ReconciliationIssue(Base):
+    __tablename__ = "reconciliation_issues"
+    __table_args__ = (Index("ix_reconciliation_user_status", "user_id", "status", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="CASCADE"), index=True
+    )
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("broker_connections.id", ondelete="SET NULL"), index=True
+    )
+    issue_type: Mapped[str] = mapped_column(String(80))
+    detail: Mapped[dict[str, object]] = mapped_column(JSONB)
+    status: Mapped[ReconciliationStatus] = mapped_column(
+        Enum(ReconciliationStatus, name="reconciliation_status"), default=ReconciliationStatus.OPEN
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )

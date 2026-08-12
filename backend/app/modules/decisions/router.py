@@ -13,9 +13,6 @@ from app.db.models import (
     AuditLog,
     ConfirmationDecision,
     Instrument,
-    InvestmentCycle,
-    InvestmentCycleStatus,
-    InvestmentReview,
     Judgment,
     JudgmentVersion,
     PlanStatus,
@@ -37,6 +34,7 @@ from app.modules.decisions.schemas import (
     JudgmentResponse,
     PlanResponse,
     PlanVersionInput,
+    PlanVersionResponse,
     ReviewTaskResponse,
     TodayResponse,
     TriggerInput,
@@ -50,6 +48,16 @@ from app.modules.identity.dependencies import (
 )
 
 router = APIRouter(tags=["decisions"])
+
+
+def _reject_legacy_plan_write() -> None:
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail={
+            "code": "LEGACY_PLAN_READ_ONLY",
+            "message": "旧行动计划已转为只读历史，请使用个股档案的四档持仓计划",
+        },
+    )
 
 
 def _version_from_if_match(if_match: str) -> int:
@@ -126,14 +134,12 @@ def _plan_response(plan: ActionPlan) -> PlanResponse:
         current_version=plan.current_version,
         created_at=plan.created_at,
         updated_at=plan.updated_at,
-        current=current,
-        versions=list(reversed(plan.versions)),
+        current=PlanVersionResponse.model_validate(current),
+        versions=[PlanVersionResponse.model_validate(item) for item in reversed(plan.versions)],
     )
 
 
-def _trigger_query(
-    user_id: UUID, trigger_id: UUID | None = None
-) -> Select[tuple[PlanTrigger]]:
+def _trigger_query(user_id: UUID, trigger_id: UUID | None = None) -> Select[tuple[PlanTrigger]]:
     query = (
         select(PlanTrigger)
         .options(
@@ -350,6 +356,7 @@ def create_plan(
     context: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PlanResponse:
+    _reject_legacy_plan_write()
     _get_instrument(db, instrument_id)
     set_user_context(db, context.user.id)
     existing = db.scalar(
@@ -408,6 +415,7 @@ def revise_plan(
     context: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PlanResponse:
+    _reject_legacy_plan_write()
     expected_version = _version_from_if_match(if_match)
     set_user_context(db, context.user.id)
     existing_version = db.scalar(
@@ -480,11 +488,10 @@ def trigger_plan(
     context: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> PlanTrigger:
+    _reject_legacy_plan_write()
     set_user_context(db, context.user.id)
     existing = db.scalar(
-        _trigger_query(context.user.id).where(
-            PlanTrigger.idempotency_key == idempotency_key
-        )
+        _trigger_query(context.user.id).where(PlanTrigger.idempotency_key == idempotency_key)
     )
     if existing is not None:
         return existing
@@ -642,36 +649,7 @@ def confirm_trigger(
     return confirmation
 
 
-@router.post(
-    "/review-tasks/{task_id}/complete",
-    response_model=ReviewTaskResponse,
-    dependencies=[Depends(require_csrf)],
-)
-def complete_review_task(
-    task_id: UUID,
-    context: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
-) -> ReviewTask:
-    set_user_context(db, context.user.id)
-    task = db.scalar(
-        select(ReviewTask)
-        .options(joinedload(ReviewTask.instrument))
-        .where(ReviewTask.user_id == context.user.id, ReviewTask.id == task_id)
-    )
-    if task is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "REVIEW_TASK_NOT_FOUND", "message": "复核任务不存在"},
-        )
-    if task.status is ReviewTaskStatus.PENDING:
-        task.status = ReviewTaskStatus.COMPLETED
-        task.completed_at = datetime.now(UTC)
-        _audit(db, context, "review.complete", "review_task", task.id)
-        db.commit()
-    return task
-
-
-@router.get("/today", response_model=TodayResponse)
+@router.get("/decision-tasks", response_model=TodayResponse)
 def get_today(
     context: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
@@ -716,32 +694,8 @@ def get_today(
         .order_by(ActionPlanVersion.valid_until)
         .limit(20)
     ).all()
-    pending_investment_reviews = list(
-        db.scalars(
-            select(InvestmentCycle)
-            .options(joinedload(InvestmentCycle.instrument))
-            .outerjoin(
-                InvestmentReview,
-                InvestmentReview.cycle_id == InvestmentCycle.id,
-            )
-            .where(
-                InvestmentCycle.user_id == context.user.id,
-                InvestmentCycle.status == InvestmentCycleStatus.CLOSED,
-                (
-                    InvestmentReview.id.is_(None)
-                    | (
-                        InvestmentReview.last_published_draft_version
-                        < InvestmentReview.draft_version
-                    )
-                ),
-            )
-            .order_by(InvestmentCycle.closed_at)
-            .limit(20)
-        ).all()
-    )
     return TodayResponse(
-        review_tasks=review_tasks,
-        open_triggers=open_triggers,
+        review_tasks=[ReviewTaskResponse.model_validate(item) for item in review_tasks],
+        open_triggers=[TriggerResponse.model_validate(item) for item in open_triggers],
         expiring_plans=[_plan_response(plan) for plan in expiring],
-        pending_investment_reviews=pending_investment_reviews,
     )

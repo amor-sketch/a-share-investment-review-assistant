@@ -14,7 +14,7 @@ export function AdminShell() {
 
   return (
     <div className="min-h-[100dvh] bg-canvas">
-      <header className="border-b border-line bg-ink-950 text-white">
+      <header className="border-b border-line bg-jade-700 text-paper">
         <div className="mx-auto flex min-h-16 max-w-[1280px] items-center justify-between gap-4 px-4 sm:px-7">
           <div className="flex items-center gap-3">
             <ShieldCheck size={24} weight="duotone" aria-hidden />

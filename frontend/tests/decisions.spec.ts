@@ -23,10 +23,10 @@ const instrument = {
 
 test("authenticated user can autosave a judgment draft", async ({ page }) => {
   let savedBody: Record<string, unknown> | null = null;
-  await page.route("**/api/v1/**", async (route) => {
+  await page.route("**/api/v2/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/auth/me") {
+    if (path === "/api/v2/auth/me") {
       await route.fulfill({
         json: {
           id: "10000000-0000-0000-0000-000000000001",
@@ -37,19 +37,19 @@ test("authenticated user can autosave a judgment draft", async ({ page }) => {
       });
       return;
     }
-    if (path === `/api/v1/stocks/${instrumentId}`) {
+    if (path === `/api/v2/stocks/${instrumentId}`) {
       await route.fulfill({ json: instrument });
       return;
     }
     if (
-      path === `/api/v1/stocks/${instrumentId}/judgment` &&
+      path === `/api/v2/stocks/${instrumentId}/judgment` &&
       request.method() === "GET"
     ) {
       await route.fulfill({ json: null });
       return;
     }
     if (
-      path === `/api/v1/stocks/${instrumentId}/judgment/draft` &&
+      path === `/api/v2/stocks/${instrumentId}/judgment/draft` &&
       request.method() === "PUT"
     ) {
       savedBody = request.postDataJSON() as Record<string, unknown>;
@@ -70,7 +70,7 @@ test("authenticated user can autosave a judgment draft", async ({ page }) => {
     await route.fulfill({ status: 404, json: { detail: "not mocked" } });
   });
 
-  await page.goto(`/stocks/${instrumentId}?tab=judgment`);
+  await page.goto(`/tools/stocks/${instrumentId}?tab=judgment`);
   await expect(page.getByRole("heading", { name: "贵州茅台" })).toBeVisible();
   await page.getByPlaceholder(/竞争优势仍然存在/).fill("等待安全边际");
   await page.getByLabel("信心等级").selectOption("4");

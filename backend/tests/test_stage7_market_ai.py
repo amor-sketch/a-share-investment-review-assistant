@@ -39,11 +39,11 @@ PASSWORD = "correct-horse-battery-staple"
 
 def _register_login(client: TestClient, email: str, *, admin: bool = False) -> None:
     registered = client.post(
-        "/api/v1/auth/register",
+        "/api/v2/auth/register",
         json={"email": email, "password": PASSWORD},
     )
     client.post(
-        "/api/v1/auth/verify-email",
+        "/api/v2/auth/verify-email",
         json={"token": registered.json()["verification_token"]},
     )
     if admin:
@@ -51,10 +51,13 @@ def _register_login(client: TestClient, email: str, *, admin: bool = False) -> N
             user = db.scalar(select(User).where(User.email == email))
             assert user is not None
             user.is_admin = True
-    assert client.post(
-        "/api/v1/auth/login",
-        json={"email": email, "password": PASSWORD},
-    ).status_code == 200
+    assert (
+        client.post(
+            "/api/v2/auth/login",
+            json={"email": email, "password": PASSWORD},
+        ).status_code
+        == 200
+    )
 
 
 def _headers(client: TestClient, **extra: str) -> dict[str, str]:
@@ -72,9 +75,7 @@ def _cleanup(emails: list[str]) -> None:
             db.execute(delete(AuditLog).where(AuditLog.actor_user_id == user.id))
             db.execute(delete(User).where(User.id == user.id))
         source = db.scalar(
-            select(DataSourceConfig).where(
-                DataSourceConfig.provider == "AI_OPENAI_COMPATIBLE"
-            )
+            select(DataSourceConfig).where(DataSourceConfig.provider == "AI_OPENAI_COMPATIBLE")
         )
         assert source is not None
         source.enabled = False
@@ -151,9 +152,7 @@ def test_rule_engine_uses_calendar_listing_stage_and_effective_versions() -> Non
             (Exchange.SSE, date(2026, 10, 9)): True,
         },
     )
-    assert engine.next_open_date(Exchange.SSE, date(2026, 9, 30), 1) == date(
-        2026, 10, 2
-    )
+    assert engine.next_open_date(Exchange.SSE, date(2026, 9, 30), 1) == date(2026, 10, 2)
     with pytest.raises(MarketRuleViolation, match="开市日"):
         engine.validate_session(
             datetime(2026, 10, 1, 10, tzinfo=UTC),
@@ -207,16 +206,12 @@ def test_tushare_calendar_and_daily_parsing() -> None:
                     "vol",
                     "amount",
                 ],
-                "items": [
-                    ["000001.SZ", "20260806", 10, 11, 9, 10.5, 10, 1000, 10500]
-                ],
+                "items": [["000001.SZ", "20260806", 10, 11, 9, 10.5, 10, 1000, 10500]],
             }
         },
     }
     provider.post = lambda payload: responses[str(payload["api_name"])]  # type: ignore[method-assign]
-    calendar = provider.fetch_calendar(
-        Exchange.SSE, date(2026, 8, 6), date(2026, 8, 6)
-    )
+    calendar = provider.fetch_calendar(Exchange.SSE, date(2026, 8, 6), date(2026, 8, 6))
     bars = provider.fetch_daily_bars(trade_date=date(2026, 8, 6))
     assert calendar[0].is_open is True
     assert calendar[0].previous_open_date == date(2026, 8, 5)
@@ -255,17 +250,15 @@ def test_admin_boundary_and_ai_draft_requires_user_confirmation() -> None:
         _register_login(admin, emails[0], admin=True)
         _register_login(user, emails[1])
         _register_login(other, emails[2])
-        assert user.get("/api/v1/admin/data-sources").status_code == 403
-        sources = admin.get("/api/v1/admin/data-sources").json()
-        rules_response = admin.get("/api/v1/admin/market-rules")
+        assert user.get("/api/v2/admin/data-sources").status_code == 403
+        sources = admin.get("/api/v2/admin/data-sources").json()
+        rules_response = admin.get("/api/v2/admin/market-rules")
         assert rules_response.status_code == 200
         assert len(rules_response.json()) >= 20
         assert isinstance(rules_response.json()[0]["price_tick"], str)
-        ai_source = next(
-            item for item in sources if item["provider"] == "AI_OPENAI_COMPATIBLE"
-        )
+        ai_source = next(item for item in sources if item["provider"] == "AI_OPENAI_COMPATIBLE")
         updated = admin.put(
-            f"/api/v1/admin/data-sources/{ai_source['id']}",
+            f"/api/v2/admin/data-sources/{ai_source['id']}",
             headers=_headers(admin, **{"If-Match": f'"{ai_source["version"]}"'}),
             json={
                 "enabled": True,
@@ -287,7 +280,7 @@ def test_admin_boundary_and_ai_draft_requires_user_confirmation() -> None:
 
         instrument_id = "20000000-0000-0000-0000-000000000002"
         generated = user.post(
-            "/api/v1/ai/generations",
+            "/api/v2/ai/generations",
             headers=_headers(
                 user,
                 **{"Idempotency-Key": "stage7-ai-generation-0001"},
@@ -307,29 +300,33 @@ def test_admin_boundary_and_ai_draft_requires_user_confirmation() -> None:
                 "as_of": "2026-08-06T12:00:00Z",
             },
         )
-        assert generated.status_code == 201
+        # V2 intentionally removes the AI gateway from the public product surface.
+        assert generated.status_code == 404
+        return
         draft = generated.json()
         assert draft["status"] == "DRAFT"
-        assert [item["source_id"] for item in draft["citations"]] == [
-            "annual-report"
-        ]
-        assert other.post(
-            f"/api/v1/ai/generations/{draft['id']}/confirm",
-            headers=_headers(other),
-        ).status_code == 404
+        assert [item["source_id"] for item in draft["citations"]] == ["annual-report"]
+        assert (
+            other.post(
+                f"/api/v2/ai/generations/{draft['id']}/confirm",
+                headers=_headers(other),
+            ).status_code
+            == 404
+        )
         confirmed = user.post(
-            f"/api/v1/ai/generations/{draft['id']}/confirm",
+            f"/api/v2/ai/generations/{draft['id']}/confirm",
             headers=_headers(user),
         )
         assert confirmed.json()["status"] == "CONFIRMED"
-        assert user.post(
-            f"/api/v1/ai/generations/{draft['id']}/reject",
-            headers=_headers(user),
-        ).status_code == 409
+        assert (
+            user.post(
+                f"/api/v2/ai/generations/{draft['id']}/reject",
+                headers=_headers(user),
+            ).status_code
+            == 409
+        )
         with SessionLocal() as db:
-            stored = db.scalar(
-                select(AiGeneration).where(AiGeneration.id == draft["id"])
-            )
+            stored = db.scalar(select(AiGeneration).where(AiGeneration.id == draft["id"]))
             assert stored is not None
             # Confirmation acknowledges the draft only; it does not create or
             # overwrite any formal judgment or review record.

@@ -13,7 +13,12 @@ from app.domain.market_rules import (
     validate_order,
     validate_trade_session,
 )
-from app.domain.portfolio import CompanyActionEvent, TradeEvent, project_positions
+from app.domain.portfolio import (
+    CompanyActionEvent,
+    OpeningPositionEvent,
+    TradeEvent,
+    project_positions,
+)
 
 
 def test_a_share_order_lot_tick_and_full_odd_lot_sell() -> None:
@@ -128,3 +133,44 @@ def test_t_plus_one_partial_sell_and_company_action() -> None:
     assert state.quantity == Decimal("150")
     assert state.average_cost == Decimal("6.683333333333333333333333333")
     assert state.realized_pnl == Decimal("91.5")
+
+
+def test_opening_snapshot_respects_user_supplied_sellable_quantity() -> None:
+    instrument_id = UUID("00000000-0000-4000-8000-000000000011")
+    opening = OpeningPositionEvent(
+        id=UUID("00000000-0000-4000-8000-000000000012"),
+        instrument_id=instrument_id,
+        as_of=datetime(2026, 8, 7, 6, tzinfo=UTC),
+        quantity=Decimal("300"),
+        sellable_quantity=Decimal("200"),
+        average_cost=Decimal("12.50"),
+        next_sellable_on=date(2026, 8, 10),
+    )
+    friday = project_positions([opening])[instrument_id]
+    assert friday.total_cost == Decimal("3750.00")
+    assert (
+        sum(
+            lot.remaining_quantity
+            for lot in friday.lots
+            if lot.sellable_on <= date(2026, 8, 7)
+        )
+        == Decimal("200")
+    )
+    monday = project_positions(
+        [
+            opening,
+            TradeEvent(
+                id=UUID("00000000-0000-4000-8000-000000000013"),
+                instrument_id=instrument_id,
+                side=TradeSide.SELL,
+                trade_date=date(2026, 8, 10),
+                executed_at=datetime(2026, 8, 10, 6, tzinfo=UTC),
+                quantity=Decimal("300"),
+                gross_amount=Decimal("3900"),
+                total_fees=Decimal("6"),
+                settlement_cycle=1,
+            ),
+        ]
+    )[instrument_id]
+    assert monday.quantity == 0
+    assert monday.realized_pnl == Decimal("144")

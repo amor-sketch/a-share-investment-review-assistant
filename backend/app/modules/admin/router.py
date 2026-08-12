@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -10,6 +11,7 @@ from app.db.models import (
     AuditLog,
     DataSourceConfig,
     DataSourceHealth,
+    MarketDataUsageMonthly,
     MarketRuleVersion,
     MarketSyncJob,
     MarketSyncStatus,
@@ -23,7 +25,8 @@ from app.modules.admin.schemas import (
     MarketSyncJobResponse,
 )
 from app.modules.identity.dependencies import AuthContext, require_admin, require_csrf
-from app.modules.market.providers import TushareInstrumentProvider
+from app.modules.market.providers import IFindRealtimeProvider, TushareInstrumentProvider
+from app.modules.market.realtime import DEFAULT_MONTHLY_QUOTA, PROVIDER, _month_start, quota_policy
 from app.workers.tasks import run_market_sync_job
 
 router = APIRouter(
@@ -70,9 +73,7 @@ def _audit(
 @router.get("/data-sources", response_model=list[DataSourceResponse])
 def list_data_sources(db: Session = Depends(get_db)) -> list[DataSourceResponse]:
     items = db.scalars(
-        select(DataSourceConfig).order_by(
-            DataSourceConfig.category, DataSourceConfig.provider
-        )
+        select(DataSourceConfig).order_by(DataSourceConfig.category, DataSourceConfig.provider)
     ).all()
     return [_source_response(item) for item in items]
 
@@ -138,6 +139,24 @@ def update_data_source(
 
 
 @router.post(
+    "/data-sources/ifind/test",
+    response_model=DataSourceResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def test_ifind_data_source(
+    context: AuthContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> DataSourceResponse:
+    item = db.scalar(select(DataSourceConfig).where(DataSourceConfig.provider == PROVIDER))
+    if item is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "DATA_SOURCE_NOT_FOUND", "message": "iFinD数据源不存在"},
+        )
+    return test_data_source(item.id, context, db)
+
+
+@router.post(
     "/data-sources/{source_id}/test",
     response_model=DataSourceResponse,
     dependencies=[Depends(require_csrf)],
@@ -175,6 +194,12 @@ def test_data_source(
                     "fields": "exchange,cal_date,is_open",
                 }
             )
+        elif item.provider == PROVIDER:
+            ifind_provider = IFindRealtimeProvider(
+                decrypt_secret(item.encrypted_secret),
+                endpoint=item.base_url or IFindRealtimeProvider.endpoint,
+            )
+            ifind_provider.ping()
         elif not item.base_url or not item.model:
             raise ValueError("AI接口地址或模型尚未配置")
         item.health = DataSourceHealth.READY
@@ -188,16 +213,51 @@ def test_data_source(
     return _source_response(item)
 
 
+@router.get("/market-data/usage")
+def market_data_usage(db: Session = Depends(get_db)) -> dict[str, object]:
+    now = datetime.now(UTC)
+    source = db.scalar(select(DataSourceConfig).where(DataSourceConfig.provider == PROVIDER))
+    if source is None:
+        return {
+            "provider": PROVIDER,
+            "month": _month_start(now.date()).isoformat(),
+            "data_cells": 0,
+            "request_count": 0,
+            "monthly_quota": DEFAULT_MONTHLY_QUOTA,
+            "usage_ratio": "0",
+            "mode": "DISABLED",
+        }
+    row = db.scalar(
+        select(MarketDataUsageMonthly).where(
+            MarketDataUsageMonthly.provider == PROVIDER,
+            MarketDataUsageMonthly.month == _month_start(now.date()),
+        )
+    )
+    cells = row.data_cells if row else 0
+    policy = quota_policy(
+        source,
+        row or MarketDataUsageMonthly(provider=PROVIDER, month=_month_start(now.date())),
+    )
+    return {
+        "provider": PROVIDER,
+        "month": _month_start(now.date()).isoformat(),
+        "data_cells": cells,
+        "request_count": row.request_count if row else 0,
+        "monthly_quota": policy["limit"],
+        "usage_ratio": format(Decimal(str(policy["ratio"])), "f"),
+        "mode": policy["mode"],
+        "last_requested_at": row.last_requested_at.isoformat()
+        if row and row.last_requested_at
+        else None,
+    }
+
+
 @router.get("/market-sync-jobs", response_model=list[MarketSyncJobResponse])
 def list_market_sync_jobs(
     db: Session = Depends(get_db),
 ) -> list[MarketSyncJob]:
     return list(
-        db.scalars(
-            select(MarketSyncJob)
-            .order_by(MarketSyncJob.created_at.desc())
-            .limit(50)
-        ).all()
+        db.scalars(select(MarketSyncJob).order_by(MarketSyncJob.created_at.desc()).limit(50)).all()
     )
 
 
@@ -212,9 +272,7 @@ def create_market_sync_job(
     context: AuthContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> MarketSyncJob:
-    source = db.scalar(
-        select(DataSourceConfig).where(DataSourceConfig.provider == "TUSHARE")
-    )
+    source = db.scalar(select(DataSourceConfig).where(DataSourceConfig.provider == "TUSHARE"))
     if source is None or not source.enabled or not source.encrypted_secret:
         raise HTTPException(
             status_code=422,
@@ -234,6 +292,8 @@ def create_market_sync_job(
         requested_params=(
             {"canonical_code": payload.canonical_code}
             if payload.canonical_code
+            else {"benchmark_code": payload.benchmark_code}
+            if payload.benchmark_code
             else {}
         ),
     )

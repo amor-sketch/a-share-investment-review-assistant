@@ -6,7 +6,6 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.modules.admin.router import router as admin_router
-from app.modules.ai.router import router as ai_router
 from app.modules.brokers.router import router as brokers_router
 from app.modules.decisions.router import router as decisions_router
 from app.modules.identity.router import router as identity_router
@@ -15,11 +14,12 @@ from app.modules.market.router import router as market_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.portfolio.router import router as portfolio_router
 from app.modules.reviews.router import router as reviews_router
+from app.modules.v2.router import router as v2_router
 
 settings = get_settings()
 app = FastAPI(
-    title="投资复盘助手 API",
-    version="0.1.0",
+    title="投律 API",
+    version="2.0.0",
     docs_url="/api/docs" if not settings.is_production else None,
     redoc_url=None,
 )
@@ -28,7 +28,13 @@ app.add_middleware(
     allow_origins=[settings.frontend_url],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-CSRF-Token", "Idempotency-Key", "If-Match"],
+    allow_headers=[
+        "Content-Type",
+        "X-CSRF-Token",
+        "Idempotency-Key",
+        "If-Match",
+        "If-Match-Version",
+    ],
 )
 
 
@@ -65,18 +71,19 @@ async def unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
     )
 
 
-@app.get("/api/v1/health", tags=["system"])
+@app.get("/api/v2/health", tags=["system"])
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "investment-review-assistant"}
 
 
-app.include_router(identity_router, prefix="/api/v1")
-app.include_router(market_router, prefix="/api/v1")
-app.include_router(decisions_router, prefix="/api/v1")
-app.include_router(portfolio_router, prefix="/api/v1")
-app.include_router(reviews_router, prefix="/api/v1")
-app.include_router(imports_router, prefix="/api/v1")
-app.include_router(notifications_router, prefix="/api/v1")
-app.include_router(ai_router, prefix="/api/v1")
-app.include_router(brokers_router, prefix="/api/v1")
-app.include_router(admin_router, prefix="/api/v1")
+API_V2 = "/api/v2"
+app.include_router(identity_router, prefix=API_V2)
+app.include_router(v2_router, prefix=API_V2)
+app.include_router(market_router, prefix=API_V2)
+app.include_router(decisions_router, prefix=API_V2)
+app.include_router(portfolio_router, prefix=API_V2)
+app.include_router(reviews_router, prefix=API_V2)
+app.include_router(imports_router, prefix=API_V2)
+app.include_router(notifications_router, prefix=API_V2)
+app.include_router(brokers_router, prefix=API_V2)
+app.include_router(admin_router, prefix=API_V2)

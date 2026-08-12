@@ -19,6 +19,14 @@ celery_app.conf.update(
         "deliver-email-outbox": {
             "task": "notifications.deliver_email_outbox",
             "schedule": 60.0,
-        }
+        },
+        "refresh-ifind-realtime-quotes": {
+            "task": "market.refresh_realtime_quotes",
+            "schedule": 60.0,
+        },
+        "ensure-weekly-account-verification": {
+            "task": "accounts.ensure_verification_tasks",
+            "schedule": 3600.0,
+        },
     },
 )

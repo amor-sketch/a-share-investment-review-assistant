@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { useAuth } from "./AuthProvider";
 
 export function ProtectedRoute() {
-  const { user, loading } = useAuth();
+  const { user, status, loading } = useAuth();
   const location = useLocation();
   if (loading) {
     return (
@@ -13,7 +13,14 @@ export function ProtectedRoute() {
     );
   }
   if (!user) {
-    return <Navigate to="/auth/login" replace state={{ from: location.pathname }} />;
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return (
+      <Navigate
+        to={status?.needs_setup ? "/auth/setup" : "/auth/login"}
+        replace
+        state={{ from }}
+      />
+    );
   }
   return <Outlet />;
 }
@@ -21,7 +28,7 @@ export function ProtectedRoute() {
 export function AdminRoute() {
   const { user } = useAuth();
   if (!user?.is_admin) {
-    return <Navigate to="/today" replace />;
+    return <Navigate to="/war-room" replace />;
   }
   return <Outlet />;
 }

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from app.db.models import CompanyActionType, InvestmentCycleStatus, TradeSide
 from app.domain.market_rules import MarketRuleViolation
-from app.domain.portfolio import CompanyActionEvent, TradeEvent
+from app.domain.portfolio import CompanyActionEvent, OpeningPositionEvent, TradeEvent
 
 ZERO = Decimal("0")
 
@@ -22,7 +22,8 @@ class CycleState:
     cycle_no: int
     status: InvestmentCycleStatus
     opened_at: datetime
-    opening_trade_id: UUID
+    opening_trade_id: UUID | None = None
+    opening_position_id: UUID | None = None
     closed_at: datetime | None = None
     closing_trade_id: UUID | None = None
     invested_cost: Decimal = ZERO
@@ -44,7 +45,7 @@ class _Position:
 
 
 def derive_cycles(
-    events: list[TradeEvent | CompanyActionEvent],
+    events: list[TradeEvent | CompanyActionEvent | OpeningPositionEvent],
 ) -> list[CycleState]:
     positions: dict[UUID, _Position] = {}
     cycles: list[CycleState] = []
@@ -53,13 +54,32 @@ def derive_cycles(
         key=lambda event: (
             event.executed_at
             if isinstance(event, TradeEvent)
-            else event.effective_at,
-            0 if isinstance(event, CompanyActionEvent) else 1,
+            else event.effective_at
+            if isinstance(event, CompanyActionEvent)
+            else event.as_of,
+            0 if isinstance(event, OpeningPositionEvent) else 1,
             str(event.id),
         ),
     )
     for event in ordered:
         position = positions.setdefault(event.instrument_id, _Position())
+        if isinstance(event, OpeningPositionEvent):
+            if position.quantity:
+                raise MarketRuleViolation("CYCLE_OPENING_CONFLICT", "期初持仓无法归入有效投资周期")
+            cycle = CycleState(
+                instrument_id=event.instrument_id,
+                cycle_no=position.next_cycle_no,
+                status=InvestmentCycleStatus.OPEN,
+                opened_at=event.as_of,
+                opening_position_id=event.id,
+                invested_cost=event.quantity * event.average_cost,
+            )
+            position.next_cycle_no += 1
+            position.quantity = event.quantity
+            position.total_cost = cycle.invested_cost
+            position.current_cycle = cycle
+            cycles.append(cycle)
+            continue
         if isinstance(event, CompanyActionEvent):
             _apply_action(position, event)
             continue

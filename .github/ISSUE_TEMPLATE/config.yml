@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私密安全漏洞报告
+    url: https://github.com/amor-sketch/a-share-investment-review-assistant/security/advisories/new
+    about: 不要在公开 Issue 中披露安全漏洞或真实数据

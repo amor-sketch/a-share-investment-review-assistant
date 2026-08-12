@@ -1,9 +1,11 @@
+from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from app.db.models import Board, Exchange, SecurityType
-from app.modules.market.providers import StandardCsvInstrumentProvider
+from app.modules.market.providers import IFindRealtimeProvider, StandardCsvInstrumentProvider
 
 
 def test_standard_csv_provider_parses_stock_and_etf(tmp_path: Path) -> None:
@@ -31,3 +33,30 @@ def test_standard_csv_provider_rejects_incomplete_schema(tmp_path: Path) -> None
 
     with pytest.raises(ValueError, match="CSV缺少字段"):
         StandardCsvInstrumentProvider().read(path)
+
+
+def test_ifind_realtime_provider_converts_official_table_shape() -> None:
+    provider = IFindRealtimeProvider("test-token")
+    records = provider._convert_response(
+        {
+            "errorcode": 0,
+            "data": {
+                "tables": [
+                    {
+                        "thscode": "300033.SZ",
+                        "time": ["2026-08-12 14:58:00"],
+                        "table": {
+                            "latest": ["91.20"],
+                            "open": ["89.50"],
+                            "high": ["92.10"],
+                            "low": ["88.90"],
+                        },
+                    }
+                ]
+            },
+        }
+    )
+    assert len(records) == 1
+    assert records[0].canonical_code == "300033.SZ"
+    assert records[0].latest_price == Decimal("91.20")
+    assert records[0].quote_at.utcoffset() == timedelta(hours=8)

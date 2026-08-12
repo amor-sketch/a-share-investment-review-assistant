@@ -52,9 +52,13 @@ def test_read_only_adapter_has_no_trading_capability(monkeypatch: pytest.MonkeyP
             url = request.full_url
             if url.endswith("/v1/ping"):
                 return FakeResponse({"read_only": True})
+            if url.endswith("/v1/accounts"):
+                return FakeResponse(
+                    {"accounts": [{"id": "account-1", "name": "人民币账户", "currency": "CNY"}]}
+                )
             return FakeResponse(
                 {
-                    "trades": [
+                    "executions": [
                         {
                             "external_ref": "broker-1",
                             "canonical_code": "600000.SH",
@@ -72,7 +76,7 @@ def test_read_only_adapter_has_no_trading_capability(monkeypatch: pytest.MonkeyP
     adapter.test_connection()
     records = adapter.fetch_trades()
     assert records[0].external_ref == "broker-1"
-    assert seen_methods == ["GET", "GET"]
+    assert seen_methods == ["GET", "GET", "GET"]
     for forbidden in ("place_order", "cancel_order", "transfer_cash"):
         assert not hasattr(adapter, forbidden)
 
@@ -106,19 +110,22 @@ def test_export_redacts_secrets_and_account_deletion() -> None:
     audit_ids: list[object] = []
     try:
         registered = client.post(
-            "/api/v1/auth/register",
+            "/api/v2/auth/register",
             json={"email": email, "password": password},
         )
         token = registered.json()["verification_token"]
         with SessionLocal() as db:
             user_id = str(db.scalar(select(User.id).where(User.email == email)))
-        client.post("/api/v1/auth/verify-email", json={"token": token})
-        assert client.post(
-            "/api/v1/auth/login",
-            json={"email": email, "password": password},
-        ).status_code == 200
+        client.post("/api/v2/auth/verify-email", json={"token": token})
+        assert (
+            client.post(
+                "/api/v2/auth/login",
+                json={"email": email, "password": password},
+            ).status_code
+            == 200
+        )
 
-        exported = client.get("/api/v1/auth/export")
+        exported = client.get("/api/v2/auth/export")
         assert exported.status_code == 200
         assert exported.headers["content-disposition"].endswith('.json"')
         assert email in exported.text
@@ -128,27 +135,23 @@ def test_export_redacts_secrets_and_account_deletion() -> None:
         csrf = client.cookies.get("csrf_token") or ""
         wrong = client.request(
             "DELETE",
-            "/api/v1/auth/me",
+            "/api/v2/auth/me",
             headers={"X-CSRF-Token": csrf},
             json={"password": password, "confirmation": "删除"},
         )
         assert wrong.status_code == 422
         with SessionLocal() as db:
             audit_ids = list(
-                db.scalars(
-                    select(AuditLog.id).where(
-                        AuditLog.actor_user_id == UUID(user_id)
-                    )
-                ).all()
+                db.scalars(select(AuditLog.id).where(AuditLog.actor_user_id == UUID(user_id))).all()
             )
         deleted = client.request(
             "DELETE",
-            "/api/v1/auth/me",
+            "/api/v2/auth/me",
             headers={"X-CSRF-Token": csrf},
             json={"password": password, "confirmation": "永久删除我的账户"},
         )
         assert deleted.status_code == 200
-        assert client.get("/api/v1/auth/me").status_code == 401
+        assert client.get("/api/v2/auth/me").status_code == 401
         with SessionLocal() as db:
             assert db.scalar(select(User).where(User.email == email)) is None
     finally:
@@ -201,20 +204,20 @@ def test_broker_connection_is_cross_user_isolated(
     try:
         for client, email in zip(clients, emails, strict=True):
             registered = client.post(
-                "/api/v1/auth/register",
+                "/api/v2/auth/register",
                 json={"email": email, "password": password},
             )
             client.post(
-                "/api/v1/auth/verify-email",
+                "/api/v2/auth/verify-email",
                 json={"token": registered.json()["verification_token"]},
             )
             client.post(
-                "/api/v1/auth/login",
+                "/api/v2/auth/login",
                 json={"email": email, "password": password},
             )
         csrf = clients[0].cookies.get("csrf_token") or ""
         account = clients[0].post(
-            "/api/v1/accounts",
+            "/api/v2/accounts",
             headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
             json={
                 "name": "券商事实账户",
@@ -225,7 +228,7 @@ def test_broker_connection_is_cross_user_isolated(
         )
         assert account.status_code == 201
         connection = clients[0].post(
-            "/api/v1/broker-connections",
+            "/api/v2/broker-connections",
             headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
             json={
                 "account_id": account.json()["id"],
@@ -237,16 +240,16 @@ def test_broker_connection_is_cross_user_isolated(
         assert connection.status_code == 201
         assert "encrypted_credentials" not in connection.text
         tested = clients[0].post(
-            f"/api/v1/broker-connections/{connection.json()['id']}/test",
+            f"/api/v2/broker-connections/{connection.json()['id']}/test",
             headers={"X-CSRF-Token": csrf},
         )
         assert tested.status_code == 200
         first_sync = clients[0].post(
-            f"/api/v1/broker-connections/{connection.json()['id']}/sync",
+            f"/api/v2/broker-connections/{connection.json()['id']}/sync",
             headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
         )
         second_sync = clients[0].post(
-            f"/api/v1/broker-connections/{connection.json()['id']}/sync",
+            f"/api/v2/broker-connections/{connection.json()['id']}/sync",
             headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
         )
         assert first_sync.json()["imported_count"] == 1
@@ -259,10 +262,10 @@ def test_broker_connection_is_cross_user_isolated(
                     Trade.source == TradeSource.BROKER,
                 )
             )
-        assert clients[1].get("/api/v1/broker-connections").json() == []
+        assert clients[1].get("/api/v2/broker-connections").json() == []
         other_csrf = clients[1].cookies.get("csrf_token") or ""
         cross_user = clients[1].post(
-            f"/api/v1/broker-connections/{connection.json()['id']}/test",
+            f"/api/v2/broker-connections/{connection.json()['id']}/test",
             headers={"X-CSRF-Token": other_csrf},
         )
         assert cross_user.status_code == 404

@@ -3,6 +3,9 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests",
   fullyParallel: false,
+  // The app renders several ECharts views. Limiting concurrency keeps the
+  // release gate deterministic on ordinary laptops and small GitHub runners.
+  workers: 2,
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
     : {

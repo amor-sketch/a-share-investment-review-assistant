@@ -9,6 +9,18 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=10, max_length=128)
 
 
+class SetupRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=10, max_length=128)
+    load_demo_data: bool = False
+
+
+class AuthStatusResponse(BaseModel):
+    needs_setup: bool
+    public_registration_enabled: bool
+    deployment_mode: str
+
+
 class VerifyEmailRequest(BaseModel):
     token: str = Field(min_length=20, max_length=256)
 

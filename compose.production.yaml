@@ -17,6 +17,8 @@ services:
     ports: !reset []
     environment: &production-environment
       APP_ENVIRONMENT: production
+      APP_DEPLOYMENT_MODE: server
+      APP_ALLOW_PUBLIC_REGISTRATION: "false"
       APP_SECRET_KEY: ${APP_SECRET_KEY:?set APP_SECRET_KEY}
       APP_DATA_ENCRYPTION_KEY: ${APP_DATA_ENCRYPTION_KEY:?set APP_DATA_ENCRYPTION_KEY}
       APP_FRONTEND_URL: https://${APP_DOMAIN:?set APP_DOMAIN}

@@ -1,10 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { Link, useNavigate } from "react-router";
+import { Link, Navigate, useNavigate } from "react-router";
 import { z } from "zod";
 
 import { ApiError, apiRequest } from "../../services/api";
+import { useAuth } from "../../features/auth/AuthProvider";
 import type { RegisterResult } from "../../types/auth";
 
 const schema = z
@@ -20,6 +21,7 @@ const schema = z
 type FormValues = z.infer<typeof schema>;
 
 export function RegisterPage() {
+  const { status } = useAuth();
   const navigate = useNavigate();
   const [message, setMessage] = useState("");
   const [serverError, setServerError] = useState("");
@@ -49,6 +51,13 @@ export function RegisterPage() {
     } catch (error) {
       setServerError(error instanceof ApiError ? error.message : "注册失败，请稍后重试");
     }
+  }
+
+  if (status?.needs_setup) {
+    return <Navigate to="/auth/setup" replace />;
+  }
+  if (status && !status.public_registration_enabled) {
+    return <Navigate to="/auth/login" replace />;
   }
 
   return (

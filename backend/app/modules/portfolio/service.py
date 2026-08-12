@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.db.models import (
     AccountCompanyAction,
+    AccountOpeningPosition,
+    AccountOpeningSnapshot,
     CycleTradeLink,
     Instrument,
     InvestmentCycle,
@@ -21,7 +23,12 @@ from app.db.models import (
 )
 from app.domain.cycles import derive_cycles
 from app.domain.market_rules import FeeRule, MarketRuleViolation, statutory_rule_required
-from app.domain.portfolio import CompanyActionEvent, TradeEvent, project_positions
+from app.domain.portfolio import (
+    CompanyActionEvent,
+    OpeningPositionEvent,
+    TradeEvent,
+    project_positions,
+)
 from app.modules.market.rules import load_market_rule_engine
 
 
@@ -91,7 +98,45 @@ def rebuild_account(db: Session, user_id: UUID, account_id: UUID) -> None:
             )
         ).all()
     )
-    events: list[TradeEvent | CompanyActionEvent] = [
+    opening = db.scalar(
+        select(AccountOpeningSnapshot).where(
+            AccountOpeningSnapshot.user_id == user_id,
+            AccountOpeningSnapshot.account_id == account_id,
+        )
+    )
+    opening_positions = (
+        list(
+            db.scalars(
+                select(AccountOpeningPosition)
+                .options(joinedload(AccountOpeningPosition.instrument))
+                .where(
+                    AccountOpeningPosition.user_id == user_id,
+                    AccountOpeningPosition.account_id == account_id,
+                )
+            )
+        )
+        if opening
+        else []
+    )
+    opening_as_of = opening.as_of if opening is not None else datetime.now().astimezone()
+    rule_engine = load_market_rule_engine(db)
+    events: list[TradeEvent | CompanyActionEvent | OpeningPositionEvent] = [
+        OpeningPositionEvent(
+            id=position.id,
+            instrument_id=position.instrument_id,
+            as_of=opening_as_of,
+            quantity=position.quantity,
+            sellable_quantity=position.sellable_quantity,
+            average_cost=position.average_cost,
+            next_sellable_on=rule_engine.next_open_date(
+                position.instrument.exchange,
+                opening_as_of.date(),
+                position.instrument.settlement_cycle,
+            ),
+        )
+        for position in opening_positions
+    ]
+    events.extend(
         TradeEvent(
             id=trade.id,
             instrument_id=trade.instrument_id,
@@ -105,7 +150,7 @@ def rebuild_account(db: Session, user_id: UUID, account_id: UUID) -> None:
             exchange=trade.instrument.exchange,
         )
         for trade in trades
-    ]
+    )
     events.extend(
         CompanyActionEvent(
             id=action.id,
@@ -117,7 +162,7 @@ def rebuild_account(db: Session, user_id: UUID, account_id: UUID) -> None:
         )
         for action in actions
     )
-    projected = project_positions(events, load_market_rule_engine(db))
+    projected = project_positions(events, rule_engine)
     db.execute(
         delete(PositionLot).where(
             PositionLot.user_id == user_id,
@@ -132,9 +177,7 @@ def rebuild_account(db: Session, user_id: UUID, account_id: UUID) -> None:
     )
     instruments = {
         item.id: item
-        for item in db.scalars(
-            select(Instrument).where(Instrument.id.in_(projected.keys()))
-        ).all()
+        for item in db.scalars(select(Instrument).where(Instrument.id.in_(projected.keys()))).all()
     }
     for instrument_id, state in projected.items():
         projection = PositionProjection(
@@ -170,7 +213,7 @@ def _rebuild_cycles(
     db: Session,
     user_id: UUID,
     account_id: UUID,
-    events: list[TradeEvent | CompanyActionEvent],
+    events: list[TradeEvent | CompanyActionEvent | OpeningPositionEvent],
 ) -> None:
     derived = derive_cycles(events)
     existing = {
@@ -189,10 +232,7 @@ def _rebuild_cycles(
         )
     )
     link_specs: list[tuple[UUID, UUID, datetime]] = []
-    derived_keys = {
-        (state.instrument_id, state.cycle_no)
-        for state in derived
-    }
+    derived_keys = {(state.instrument_id, state.cycle_no) for state in derived}
     for key, cycle in existing.items():
         if key in derived_keys:
             continue
@@ -222,6 +262,7 @@ def _rebuild_cycles(
                 status=state.status,
                 opened_at=state.opened_at,
                 opening_trade_id=state.opening_trade_id,
+                opening_position_id=state.opening_position_id,
             )
             db.add(db_cycle)
         else:
@@ -230,6 +271,7 @@ def _rebuild_cycles(
                     db_cycle.status is not state.status,
                     db_cycle.opened_at != state.opened_at,
                     db_cycle.opening_trade_id != state.opening_trade_id,
+                    db_cycle.opening_position_id != state.opening_position_id,
                     db_cycle.closed_at != state.closed_at,
                     db_cycle.closing_trade_id != state.closing_trade_id,
                     db_cycle.invested_cost != state.invested_cost,
@@ -240,6 +282,7 @@ def _rebuild_cycles(
             db_cycle.status = state.status
             db_cycle.opened_at = state.opened_at
             db_cycle.opening_trade_id = state.opening_trade_id
+            db_cycle.opening_position_id = state.opening_position_id
             if changed:
                 db_cycle.version += 1
         db_cycle.closed_at = state.closed_at

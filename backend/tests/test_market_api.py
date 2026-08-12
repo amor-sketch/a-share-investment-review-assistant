@@ -24,17 +24,17 @@ pytestmark = pytest.mark.skipif(
 def _register_and_login(client: TestClient, email: str) -> None:
     password = "correct-horse-battery-staple"
     registered = client.post(
-        "/api/v1/auth/register",
+        "/api/v2/auth/register",
         json={"email": email, "password": password},
     )
     assert registered.status_code == 201
     verified = client.post(
-        "/api/v1/auth/verify-email",
+        "/api/v2/auth/verify-email",
         json={"token": registered.json()["verification_token"]},
     )
     assert verified.status_code == 200
     logged_in = client.post(
-        "/api/v1/auth/login",
+        "/api/v2/auth/login",
         json={"email": email, "password": password},
     )
     assert logged_in.status_code == 200
@@ -54,9 +54,7 @@ def _cleanup(emails: list[str]) -> None:
         if user_ids:
             db.execute(delete(AuditLog).where(AuditLog.actor_user_id.in_(user_ids)))
             db.execute(
-                delete(EmailVerificationToken).where(
-                    EmailVerificationToken.user_id.in_(user_ids)
-                )
+                delete(EmailVerificationToken).where(EmailVerificationToken.user_id.in_(user_ids))
             )
             db.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
             db.execute(delete(User).where(User.id.in_(user_ids)))
@@ -70,13 +68,13 @@ def test_search_watchlist_versioning_and_cross_user_isolation() -> None:
         _register_and_login(first, emails[0])
         _register_and_login(second, emails[1])
 
-        search = first.get("/api/v1/stocks/search", params={"q": "600519"})
+        search = first.get("/api/v2/stocks/search", params={"q": "600519"})
         assert search.status_code == 200
         assert search.json()[0]["canonical_code"] == "600519.SH"
         instrument_id = UUID(search.json()[0]["id"])
 
         created = first.post(
-            "/api/v1/watchlist",
+            "/api/v2/watchlist",
             headers=_csrf(first),
             json={"instrument_id": str(instrument_id), "tags": ["消费", "长期"]},
         )
@@ -86,27 +84,27 @@ def test_search_watchlist_versioning_and_cross_user_isolation() -> None:
         assert item["instrument"]["name"] == "贵州茅台"
 
         duplicate = first.post(
-            "/api/v1/watchlist",
+            "/api/v2/watchlist",
             headers=_csrf(first),
             json={"instrument_id": str(instrument_id)},
         )
         assert duplicate.status_code == 409
         assert duplicate.json()["detail"]["code"] == "WATCHLIST_EXISTS"
 
-        own_list = first.get("/api/v1/watchlist")
-        other_list = second.get("/api/v1/watchlist")
+        own_list = first.get("/api/v2/watchlist")
+        other_list = second.get("/api/v2/watchlist")
         assert len(own_list.json()) == 1
         assert other_list.json() == []
 
         cross_user = second.patch(
-            f"/api/v1/watchlist/{item['id']}",
+            f"/api/v2/watchlist/{item['id']}",
             headers={**_csrf(second), "If-Match": '"1"'},
             json={"status": "READY"},
         )
         assert cross_user.status_code == 404
 
         stale = first.patch(
-            f"/api/v1/watchlist/{item['id']}",
+            f"/api/v2/watchlist/{item['id']}",
             headers={**_csrf(first), "If-Match": '"9"'},
             json={"status": "READY"},
         )
@@ -114,7 +112,7 @@ def test_search_watchlist_versioning_and_cross_user_isolation() -> None:
         assert stale.json()["detail"]["code"] == "VERSION_CONFLICT"
 
         updated = first.patch(
-            f"/api/v1/watchlist/{item['id']}",
+            f"/api/v2/watchlist/{item['id']}",
             headers={**_csrf(first), "If-Match": '"1"'},
             json={"status": "RESEARCHING"},
         )
@@ -122,15 +120,15 @@ def test_search_watchlist_versioning_and_cross_user_isolation() -> None:
         assert updated.json()["status"] == "RESEARCHING"
         assert updated.json()["version"] == 2
 
-        detail = first.get(f"/api/v1/stocks/{instrument_id}")
+        detail = first.get(f"/api/v2/stocks/{instrument_id}")
         assert detail.status_code == 200
         assert detail.json()["watchlist"]["version"] == 2
 
         removed = first.delete(
-            f"/api/v1/watchlist/{item['id']}",
+            f"/api/v2/watchlist/{item['id']}",
             headers={**_csrf(first), "If-Match": '"2"'},
         )
         assert removed.status_code == 204
-        assert first.get("/api/v1/watchlist").json() == []
+        assert first.get("/api/v2/watchlist").json() == []
     finally:
         _cleanup(emails)

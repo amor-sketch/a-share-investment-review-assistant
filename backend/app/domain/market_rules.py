@@ -127,9 +127,7 @@ class MarketRuleEngine:
             and rule.board is board
             and rule.security_type is security_type
             and rule.listing_stage is stage
-            and rule.risk_warning is (
-                risk_warning if stage is ListingStage.NORMAL else False
-            )
+            and rule.risk_warning is (risk_warning if stage is ListingStage.NORMAL else False)
             and rule.effective_from <= on_date
             and (rule.effective_until is None or rule.effective_until >= on_date)
         ]
@@ -245,11 +243,7 @@ def validate_order(
     lot = Decimal(lot_size)
     if side is TradeSide.BUY and quantity % lot != ZERO:
         raise MarketRuleViolation("INVALID_BUY_LOT", f"买入数量必须为 {lot_size} 股的整数倍")
-    if (
-        side is TradeSide.SELL
-        and quantity % lot != ZERO
-        and quantity != current_quantity
-    ):
+    if side is TradeSide.SELL and quantity % lot != ZERO and quantity != current_quantity:
         raise MarketRuleViolation(
             "INVALID_SELL_LOT",
             f"卖出数量须为 {lot_size} 股整数倍；零股仅可一次性全部卖出",

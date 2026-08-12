@@ -118,6 +118,7 @@ def _normalize_row(
     mapping: dict[str, str],
 ) -> ParsedRow:
     try:
+
         def value(field: str) -> str:
             return raw.get(mapping.get(field, ""), "").strip()
 
@@ -164,8 +165,15 @@ def _normalize_row(
         fingerprint_source = {
             key: normalized[key]
             for key in (
-                "code", "side", "executed_at", "price", "quantity",
-                "commission", "transfer_fee", "stamp_duty", "other_fee",
+                "code",
+                "side",
+                "executed_at",
+                "price",
+                "quantity",
+                "commission",
+                "transfer_fee",
+                "stamp_duty",
+                "other_fee",
                 "external_ref",
             )
         }

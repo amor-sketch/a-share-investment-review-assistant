@@ -51,9 +51,7 @@ router = APIRouter(prefix="/imports", tags=["imports"])
 
 
 def _job(db: Session, user_id: UUID, job_id: UUID) -> ImportJob:
-    job = db.scalar(
-        select(ImportJob).where(ImportJob.user_id == user_id, ImportJob.id == job_id)
-    )
+    job = db.scalar(select(ImportJob).where(ImportJob.user_id == user_id, ImportJob.id == job_id))
     if job is None:
         raise HTTPException(
             status_code=404,
@@ -64,10 +62,7 @@ def _job(db: Session, user_id: UUID, job_id: UUID) -> ImportJob:
 
 def _response(db: Session, job: ImportJob) -> ImportJobResponse:
     rows = db.scalars(
-        select(ImportRow)
-        .where(ImportRow.job_id == job.id)
-        .order_by(ImportRow.row_no)
-        .limit(500)
+        select(ImportRow).where(ImportRow.job_id == job.id).order_by(ImportRow.row_no).limit(500)
     ).all()
     return ImportJobResponse.model_validate(job).model_copy(
         update={"rows": [ImportRowResponse.model_validate(row) for row in rows]}
@@ -146,9 +141,7 @@ def _stage_rows(
     job.error_rows = counts[ImportRowStatus.ERROR]
     job.imported_rows = 0
     job.status = ImportStatus.PREVIEWED
-    job.error_summary = (
-        f"{job.error_rows} 行需要修正" if job.error_rows else None
-    )
+    job.error_summary = f"{job.error_rows} 行需要修正" if job.error_rows else None
 
 
 @router.post(

@@ -41,7 +41,7 @@ export function StockSearch({
     if (onSelect) {
       onSelect(instrument);
     } else {
-      navigate(`/stocks/${instrument.id}`);
+      navigate(`/tools/stocks/${instrument.id}`);
     }
   }
 

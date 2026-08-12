@@ -100,9 +100,7 @@ def upgrade() -> None:
         sa.Column("next_review_at", sa.DateTime(timezone=True)),
         sa.Column("draft_version", sa.Integer(), nullable=False, server_default="1"),
         sa.Column("published_version_count", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column(
-            "last_published_draft_version", sa.Integer(), nullable=False, server_default="0"
-        ),
+        sa.Column("last_published_draft_version", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("user_id", "instrument_id", name="uq_judgments_user_instrument"),
@@ -132,18 +130,12 @@ def upgrade() -> None:
         sa.Column("change_reason", sa.Text()),
         sa.Column("idempotency_key", sa.String(120), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "judgment_id", "version_no", name="uq_judgment_versions_number"
-        ),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_judgment_version_idempotency"
-        ),
+        sa.UniqueConstraint("judgment_id", "version_no", name="uq_judgment_versions_number"),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_judgment_version_idempotency"),
     )
     op.create_index("ix_judgment_versions_judgment_id", "judgment_versions", ["judgment_id"])
     op.create_index("ix_judgment_versions_user_id", "judgment_versions", ["user_id"])
-    op.create_index(
-        "ix_judgment_versions_instrument_id", "judgment_versions", ["instrument_id"]
-    )
+    op.create_index("ix_judgment_versions_instrument_id", "judgment_versions", ["instrument_id"])
     op.create_index(
         "ix_judgment_versions_user_created",
         "judgment_versions",
@@ -166,9 +158,7 @@ def upgrade() -> None:
         sa.Column("completed_at", sa.DateTime(timezone=True)),
         sa.Column("cancelled_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "judgment_version_id", name="uq_review_task_judgment_version"
-        ),
+        sa.UniqueConstraint("judgment_version_id", name="uq_review_task_judgment_version"),
     )
     op.create_index("ix_review_tasks_user_id", "review_tasks", ["user_id"])
     op.create_index("ix_review_tasks_instrument_id", "review_tasks", ["instrument_id"])
@@ -227,9 +217,7 @@ def upgrade() -> None:
         sa.Column("superseded_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("plan_id", "version_no", name="uq_action_plan_versions_number"),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_plan_version_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_plan_version_idempotency"),
     )
     op.create_index("ix_action_plan_versions_plan_id", "action_plan_versions", ["plan_id"])
     op.create_index("ix_action_plan_versions_user_id", "action_plan_versions", ["user_id"])
@@ -267,9 +255,7 @@ def upgrade() -> None:
         sa.Column("idempotency_key", sa.String(120), nullable=False),
         sa.Column("triggered_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_plan_trigger_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_plan_trigger_idempotency"),
     )
     op.create_index("ix_plan_triggers_user_id", "plan_triggers", ["user_id"])
     op.create_index("ix_plan_triggers_instrument_id", "plan_triggers", ["instrument_id"])
@@ -304,9 +290,7 @@ def upgrade() -> None:
         sa.Column("idempotency_key", sa.String(120), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("trigger_id", name="uq_pre_action_confirmation_trigger"),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_confirmation_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_confirmation_idempotency"),
     )
     op.create_index(
         "ix_pre_action_confirmations_user_id",

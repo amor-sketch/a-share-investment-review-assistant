@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,22 +12,22 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    name: str = "投资复盘助手"
+    name: str = "投律"
     environment: str = "development"
+    deployment_mode: Literal["local", "server", "demo"] = "local"
+    allow_public_registration: bool = False
     secret_key: str = Field(
         default="development-only-change-me-at-least-32-characters",
         min_length=32,
     )
     data_encryption_key: str | None = None
-    database_url: str = (
-        "postgresql+psycopg://investment:investment@127.0.0.1:5432/investment"
-    )
+    database_url: str = "postgresql+psycopg://investment:investment@127.0.0.1:5432/investment"
     redis_url: str = "redis://127.0.0.1:6379/0"
     frontend_url: str = "http://localhost:5173"
     access_token_minutes: int = 15
-    refresh_token_days: int = 30
+    refresh_token_days: int = 90
     secure_cookies: bool = False
-    expose_verification_token: bool = True
+    expose_verification_token: bool = False
     login_attempt_limit: int = 5
     login_attempt_window_seconds: int = 900
     tushare_token: str | None = None

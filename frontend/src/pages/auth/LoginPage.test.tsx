@@ -9,10 +9,23 @@ describe("LoginPage", () => {
   it("renders the required login fields", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 401,
-        json: async () => ({ detail: { message: "请先登录" } }),
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith("/auth/status")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              needs_setup: false,
+              public_registration_enabled: false,
+              deployment_mode: "local",
+            }),
+          };
+        }
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ detail: { message: "请先登录" } }),
+        };
       }),
     );
     render(

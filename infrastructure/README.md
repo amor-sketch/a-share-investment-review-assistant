@@ -1,6 +1,7 @@
 # 部署、备份与恢复
 
-本地启动使用 `docker compose up --build -d`。生产环境使用：
+本地 Windows 首选双击 `start-windows.cmd`，macOS/Linux 使用 `./scripts/start.sh`。
+脚本会生成被 Git 忽略的 `.env` 随机密钥，再执行 Docker Compose。生产环境使用：
 
 ```text
 docker compose -f compose.yaml -f compose.production.yaml up --build -d

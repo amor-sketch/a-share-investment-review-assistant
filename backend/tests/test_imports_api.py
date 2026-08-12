@@ -37,17 +37,20 @@ class MemoryStorage:
 
 def _login(client: TestClient, email: str) -> None:
     registered = client.post(
-        "/api/v1/auth/register",
+        "/api/v2/auth/register",
         json={"email": email, "password": PASSWORD},
     )
     client.post(
-        "/api/v1/auth/verify-email",
+        "/api/v2/auth/verify-email",
         json={"token": registered.json()["verification_token"]},
     )
-    assert client.post(
-        "/api/v1/auth/login",
-        json={"email": email, "password": PASSWORD},
-    ).status_code == 200
+    assert (
+        client.post(
+            "/api/v2/auth/login",
+            json={"email": email, "password": PASSWORD},
+        ).status_code
+        == 200
+    )
 
 
 def _headers(client: TestClient, key: str) -> dict[str, str]:
@@ -75,7 +78,7 @@ def test_csv_preview_confirm_notification_and_cross_file_dedupe() -> None:
         _login(first, emails[0])
         _login(second, emails[1])
         account = first.post(
-            "/api/v1/accounts",
+            "/api/v2/accounts",
             headers=_headers(first, "import-account-0001"),
             json={
                 "name": "CSV账户",
@@ -85,7 +88,7 @@ def test_csv_preview_confirm_notification_and_cross_file_dedupe() -> None:
             },
         ).json()
         uploaded = first.post(
-            "/api/v1/imports",
+            "/api/v2/imports",
             headers=_headers(first, "upload-csv-0001"),
             data={"account_id": account["id"]},
             files={"file": ("trades.csv", CSV_CONTENT, "text/csv")},
@@ -96,31 +99,31 @@ def test_csv_preview_confirm_notification_and_cross_file_dedupe() -> None:
         assert preview["valid_rows"] == 2
         assert preview["error_rows"] == 0
         assert len(preview["rows"]) == 2
-        assert second.get("/api/v1/imports").json() == []
+        assert second.get("/api/v2/imports").json() == []
 
         confirmed = first.post(
-            f"/api/v1/imports/{preview['id']}/confirm",
+            f"/api/v2/imports/{preview['id']}/confirm",
             headers=_headers(first, "confirm-csv-0001"),
         )
         assert confirmed.status_code == 200
         assert confirmed.json()["status"] == "COMPLETED"
         assert confirmed.json()["imported_rows"] == 2
-        assert first.get("/api/v1/accounts").json()[0]["positions"] == []
+        assert first.get("/api/v2/accounts").json()[0]["positions"] == []
 
-        notifications = first.get("/api/v1/notifications")
+        notifications = first.get("/api/v2/notifications")
         assert notifications.status_code == 200
         assert notifications.json()[0]["kind"] == "IMPORT_COMPLETED"
-        summary = first.get("/api/v1/notifications/summary")
+        summary = first.get("/api/v2/notifications/summary")
         assert summary.json()["unread_count"] == 1
         read = first.post(
-            f"/api/v1/notifications/{notifications.json()[0]['id']}/read",
+            f"/api/v2/notifications/{notifications.json()[0]['id']}/read",
             headers=_headers(first, "read-notification"),
         )
         assert read.status_code == 200
         assert read.json()["status"] == "READ"
 
         duplicate = first.post(
-            "/api/v1/imports",
+            "/api/v2/imports",
             headers=_headers(first, "upload-csv-0002"),
             data={"account_id": account["id"]},
             files={"file": ("same-trades.csv", CSV_CONTENT, "text/csv")},

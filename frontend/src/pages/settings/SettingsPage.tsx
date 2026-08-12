@@ -143,7 +143,7 @@ export function SettingsPage() {
       <section className="mt-5 rounded-2xl border border-line bg-paper p-5 shadow-soft sm:p-6">
         <h2 className="m-0 text-lg font-semibold">数据权利</h2>
         <p className="mt-2 text-sm leading-6 text-ink-600">导出文件包含你的正式记录、历史版本和审计记录，但不包含密码、令牌或加密凭据。</p>
-        <a href="/api/v1/auth/export" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line bg-white px-4 text-sm font-semibold text-ink-950"><DownloadSimple size={18} />导出全部个人数据</a>
+        <a href="/api/v2/auth/export" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-line bg-white px-4 text-sm font-semibold text-ink-950"><DownloadSimple size={18} />导出全部个人数据</a>
         <form onSubmit={submitDeletion} className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4">
           <h3 className="m-0 text-sm font-semibold text-red-900">永久删除账户</h3>
           <p className="text-xs leading-5 text-red-800">此操作会删除账户、成交、判断、计划、复盘、导入文件和券商连接，且不可恢复。建议先导出。</p>

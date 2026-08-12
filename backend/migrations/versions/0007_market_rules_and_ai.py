@@ -23,27 +23,30 @@ data_source_health = postgresql.ENUM(
     "DISABLED", "READY", "ERROR", name="data_source_health", create_type=False
 )
 market_sync_kind = postgresql.ENUM(
-    "INSTRUMENTS", "CALENDAR", "DAILY_BARS",
+    "INSTRUMENTS",
+    "CALENDAR",
+    "DAILY_BARS",
     name="market_sync_kind",
     create_type=False,
 )
 market_sync_status = postgresql.ENUM(
-    "PENDING", "RUNNING", "SUCCEEDED", "FAILED",
+    "PENDING",
+    "RUNNING",
+    "SUCCEEDED",
+    "FAILED",
     name="market_sync_status",
     create_type=False,
 )
-listing_stage = postgresql.ENUM(
-    "INITIAL", "NORMAL", name="listing_stage", create_type=False
-)
+listing_stage = postgresql.ENUM("INITIAL", "NORMAL", name="listing_stage", create_type=False)
 ai_generation_status = postgresql.ENUM(
-    "DRAFT", "CONFIRMED", "REJECTED",
+    "DRAFT",
+    "CONFIRMED",
+    "REJECTED",
     name="ai_generation_status",
     create_type=False,
 )
 exchange = postgresql.ENUM("SSE", "SZSE", name="exchange", create_type=False)
-security_type = postgresql.ENUM(
-    "STOCK", "ETF", name="security_type", create_type=False
-)
+security_type = postgresql.ENUM("STOCK", "ETF", name="security_type", create_type=False)
 instrument_board = postgresql.ENUM(
     "MAIN", "CHINEXT", "STAR", name="instrument_board", create_type=False
 )
@@ -132,9 +135,7 @@ def upgrade() -> None:
         "market_sync_jobs",
         ["requested_by_user_id"],
     )
-    op.create_index(
-        "ix_market_sync_jobs_created", "market_sync_jobs", ["created_at"]
-    )
+    op.create_index("ix_market_sync_jobs_created", "market_sync_jobs", ["created_at"])
 
     op.create_table(
         "trading_calendar_days",
@@ -145,9 +146,7 @@ def upgrade() -> None:
         sa.Column("previous_open_date", sa.Date()),
         sa.Column("source", sa.String(80), nullable=False),
         sa.Column("source_updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "exchange", "calendar_date", name="uq_trading_calendar_day"
-        ),
+        sa.UniqueConstraint("exchange", "calendar_date", name="uq_trading_calendar_day"),
     )
     op.create_index(
         "ix_trading_calendar_open",
@@ -177,9 +176,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("instrument_id", "trade_date", name="uq_daily_bar"),
     )
     op.create_index("ix_daily_bars_instrument_id", "daily_bars", ["instrument_id"])
-    op.create_index(
-        "ix_daily_bars_trade_date", "daily_bars", ["trade_date", "instrument_id"]
-    )
+    op.create_index("ix_daily_bars_trade_date", "daily_bars", ["trade_date", "instrument_id"])
 
     op.create_table(
         "market_rule_versions",
@@ -195,9 +192,7 @@ def upgrade() -> None:
         sa.Column("lot_size", sa.Integer(), nullable=False),
         sa.Column("price_tick", sa.Numeric(12, 6), nullable=False),
         sa.Column("price_limit_ratio", sa.Numeric(12, 8)),
-        sa.Column(
-            "initial_stage_open_days", sa.Integer(), nullable=False, server_default="0"
-        ),
+        sa.Column("initial_stage_open_days", sa.Integer(), nullable=False, server_default="0"),
         sa.Column(
             "sessions",
             postgresql.JSONB(astext_type=sa.Text()),
@@ -270,14 +265,10 @@ def upgrade() -> None:
         sa.Column("confirmed_at", sa.DateTime(timezone=True)),
         sa.Column("rejected_at", sa.DateTime(timezone=True)),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint(
-            "user_id", "idempotency_key", name="uq_ai_generation_idempotency"
-        ),
+        sa.UniqueConstraint("user_id", "idempotency_key", name="uq_ai_generation_idempotency"),
     )
     op.create_index("ix_ai_generations_user_id", "ai_generations", ["user_id"])
-    op.create_index(
-        "ix_ai_generations_instrument_id", "ai_generations", ["instrument_id"]
-    )
+    op.create_index("ix_ai_generations_instrument_id", "ai_generations", ["instrument_id"])
     op.create_index(
         "ix_ai_generations_user_created",
         "ai_generations",
@@ -344,8 +335,7 @@ def upgrade() -> None:
         "fund/trading/c/c_20260424_10817739.shtml"
     )
     source_szse = (
-        "https://docs.static.szse.cn/www/lawrules/rule/trade/current/"
-        "W020260424690713155663.pdf"
+        "https://docs.static.szse.cn/www/lawrules/rule/trade/current/W020260424690713155663.pdf"
     )
     sessions = [
         {"start": "09:30", "end": "11:30"},
@@ -384,9 +374,7 @@ def upgrade() -> None:
             for risk_warning in (False, True):
                 # Before the 2026 rule revision, main-board risk-warning
                 # stocks used 5%; ChiNext/STAR remained at 20%.
-                previous_limit = (
-                    "0.05" if board == "MAIN" and risk_warning else normal_limit
-                )
+                previous_limit = "0.05" if board == "MAIN" and risk_warning else normal_limit
                 rows.append(
                     {
                         "id": f"70000000-0000-0000-0000-{sequence:012d}",

@@ -28,19 +28,19 @@ test("admin configures isolated data sources and sees versioned rules", async ({
     version: 1,
     updated_at: new Date().toISOString(),
   };
-  await page.route("**/api/v1/**", async (route) => {
+  await page.route("**/api/v2/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/auth/me") {
+    if (path === "/api/v2/auth/me") {
       await route.fulfill({ json: user });
       return;
     }
-    if (path === "/api/v1/admin/data-sources" && request.method() === "GET") {
+    if (path === "/api/v2/admin/data-sources" && request.method() === "GET") {
       await route.fulfill({ json: [source] });
       return;
     }
     if (
-      path === `/api/v1/admin/data-sources/${source.id}` &&
+      path === `/api/v2/admin/data-sources/${source.id}` &&
       request.method() === "PUT"
     ) {
       updateBody = request.postDataJSON() as Record<string, unknown>;
@@ -56,11 +56,11 @@ test("admin configures isolated data sources and sees versioned rules", async ({
       });
       return;
     }
-    if (path === "/api/v1/admin/market-sync-jobs") {
+    if (path === "/api/v2/admin/market-sync-jobs") {
       await route.fulfill({ json: [] });
       return;
     }
-    if (path === "/api/v1/admin/market-rules") {
+    if (path === "/api/v2/admin/market-rules") {
       await route.fulfill({
         json: [
           {
@@ -97,7 +97,7 @@ test("admin configures isolated data sources and sees versioned rules", async ({
   await expect(page.getByText(/当前收录 1 个/)).toBeVisible();
 });
 
-test("AI evidence output remains a user-confirmed draft", async ({ page }) => {
+test("V2 stock dossier does not expose the AI gateway", async ({ page }) => {
   const instrumentId = "20000000-0000-0000-0000-000000000001";
   const instrument = {
     id: instrumentId,
@@ -118,62 +118,25 @@ test("AI evidence output remains a user-confirmed draft", async ({ page }) => {
     source_updated_at: null,
     watchlist: null,
   };
-  let generations: Record<string, unknown>[] = [];
-  await page.route("**/api/v1/**", async (route) => {
+  await page.route("**/api/v2/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/auth/me") {
+    if (path === "/api/v2/auth/me") {
       await route.fulfill({ json: { ...user, is_admin: false } });
       return;
     }
-    if (path === `/api/v1/stocks/${instrumentId}`) {
+    if (path === `/api/v2/stocks/${instrumentId}`) {
       await route.fulfill({ json: instrument });
       return;
     }
-    if (path === `/api/v1/stocks/${instrumentId}/judgment`) {
+    if (path === `/api/v2/stocks/${instrumentId}/judgment`) {
       await route.fulfill({ json: null });
-      return;
-    }
-    if (path === "/api/v1/ai/generations" && request.method() === "GET") {
-      await route.fulfill({ json: generations });
-      return;
-    }
-    if (path === "/api/v1/ai/generations" && request.method() === "POST") {
-      generations = [
-        {
-          id: "72000000-0000-0000-0000-000000000001",
-          instrument_id: instrumentId,
-          purpose: "EVIDENCE_REVIEW",
-          provider: "AI_OPENAI_COMPATIBLE",
-          model: "evidence-model",
-          model_version: "2026-08",
-          knowledge_cutoff: null,
-          as_of: new Date().toISOString(),
-          output: {
-            summary: "收入增长，但现金流仍需核实。",
-            evidence_against: ["经营现金流下降"],
-            uncertainties: ["下一期数据未知"],
-          },
-          sources: [],
-          citations: [],
-          status: "DRAFT",
-          confirmed_at: null,
-          rejected_at: null,
-          created_at: new Date().toISOString(),
-        },
-      ];
-      await route.fulfill({ status: 201, json: generations[0] });
       return;
     }
     await route.fulfill({ status: 404, json: { detail: "not mocked" } });
   });
 
-  await page.goto(`/stocks/${instrumentId}?tab=judgment`);
-  await page
-    .getByLabel("希望整理的问题")
-    .fill("请整理反方证据和不确定性，不要给出买卖建议。");
-  await page.getByRole("button", { name: "生成待确认草稿" }).click();
-  await expect(page.getByText("收入增长，但现金流仍需核实。")).toBeVisible();
-  await expect(page.getByText("等待确认")).toBeVisible();
-  await expect(page.getByText(/不会自动写入正式判断/)).toBeVisible();
+  await page.goto(`/tools/stocks/${instrumentId}?tab=judgment`);
+  await expect(page.getByRole("heading", { name: "贵州茅台" })).toBeVisible();
+  await expect(page.getByLabel("希望整理的问题")).toHaveCount(0);
 });

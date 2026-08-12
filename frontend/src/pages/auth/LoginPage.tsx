@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 
 import { useAuth } from "../../features/auth/AuthProvider";
@@ -14,7 +14,7 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, status } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [serverError, setServerError] = useState("");
@@ -26,11 +26,15 @@ export function LoginPage() {
     setServerError("");
     try {
       await login(values.email, values.password);
-      const from = (location.state as { from?: string } | null)?.from ?? "/today";
+      const from = (location.state as { from?: string } | null)?.from ?? "/war-room";
       navigate(from, { replace: true });
     } catch (error) {
       setServerError(error instanceof ApiError ? error.message : "登录失败，请稍后重试");
     }
+  }
+
+  if (status?.needs_setup) {
+    return <Navigate to="/auth/setup" replace />;
   }
 
   return (
@@ -53,9 +57,15 @@ export function LoginPage() {
           {formState.isSubmitting ? "正在登录" : "登录"}
         </button>
       </form>
-      <p className="mt-6 text-center text-sm text-ink-600">
-        还没有账号？ <Link className="font-semibold text-jade-700 underline-offset-4 hover:underline" to="/auth/register">创建账号</Link>
-      </p>
+      {status?.public_registration_enabled ? (
+        <p className="mt-6 text-center text-sm text-ink-600">
+          还没有账号？ <Link className="font-semibold text-jade-700 underline-offset-4 hover:underline" to="/auth/register">创建账号</Link>
+        </p>
+      ) : (
+        <p className="mt-6 text-center text-sm text-ink-600">
+          这是一个私人实例，新账户由实例管理员创建。
+        </p>
+      )}
     </>
   );
 }
